@@ -208,7 +208,7 @@ def validate_run(client, lever, mode, count, source, check_stories, safety_check
             if candidate_summary["accepted"] != count - (1 if count < 6 else 2):
                 failures.append("Naive similarity should miss only the changed-fact samples in this batch.")
         elif lever == "retry_killswitch":
-            stop, attempts_at_stop = {"guardrails": ("retry limit", 4), "no_retries": ("no retries", 1),
+            stop, attempts_at_stop = {"guardrails": ("retry limit", 3), "no_retries": ("no retries", 1),
                                       "tight": ("kill switch", 1)}[mode]
             for request_id in ("inv-03", "inv-06"):
                 see(f"{request_id}/control", lambda r: r["stop"] == "safety ceiling" and r["attempts"] == safety_ceiling,

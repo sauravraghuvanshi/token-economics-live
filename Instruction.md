@@ -235,7 +235,7 @@ token-economics-live/
 | `DEFAULT_REQUEST_COUNT` / `MIN_REQUEST_COUNT` / `MAX_REQUEST_COUNT` | No | `5` / `5` / `10` | Count selector for tabs 1–3 |
 | `DECISION_CONFIDENCE_MIN` | No | `0.70` | Below this, the decision router escalates to the frontier tier |
 | `NAIVE_SIMILARITY_THRESHOLD` | No | `0.80` | Tab 3 trap mode; calibrate in the dry run (section 19) |
-| `SAFETY_CEILING` / `DOC_TOKEN_BUDGET` | No | `6` / `8000` | Tab 4; the default candidate hard limit is three retries |
+| `SAFETY_CEILING` / `DOC_TOKEN_BUDGET` | No | `6` / `8000` | Tab 4; the candidate hard limit is two retries |
 | `TIGHT_KILL_SWITCH_USD` | No | empty | Tab 4 "Tight kill switch" budget per document; set in the dry run; mode hidden while empty |
 | `DEMO_ACCESS_CODE` | Yes in Azure | (secret you choose) | Required header `X-Demo-Code` on every endpoint that spends money |
 | `MAX_SPEND_PER_HOUR_USD` | No | `2.00` | Spend guard across all runs (safety default; adjust) |
@@ -420,11 +420,11 @@ Common to every tab: a title, a one-line subtitle, a mode switch, a count select
 - **Validator errors** (codes): `MISSING_FIELD:<name>`, `GSTIN_FORMAT`, `LINE_MISMATCH:<index>` (|qty × unit_price − amount| > 1), `SUBTOTAL_MISMATCH` (|Σ line amounts − subtotal| > 1), `TOTAL_MISMATCH` (|subtotal + Σ taxes − total| > 1), `FX_RATE_UNAVAILABLE:<currency>`.
 - **Evidence key:** SHA-256 of the canonical JSON of the extraction's structured fields (vendor, GSTIN, invoice number, date, currency, line items, subtotal, taxes, total; **not** free-text notes) plus the sorted error codes.
 - **Control (all modes):** retry failures until `SAFETY_CEILING` attempts or an authorized presenter stops future baseline retries. Let the active attempt finish; later invoices get one initial try. Keep the candidate running and exclude the stopped batch from the Scoreboard and Replay.
-- **Mode A, Three-retry guardrail:** one initial attempt followed by at most three retries. Record repeated evidence even when the fault persists. At the retry or document token limit, **hand off** with the output and errors.
+- **Mode A, Two-retry guardrail:** one initial attempt followed by at most two retries. Record repeated evidence even when the fault persists. At the retry or document token limit, **hand off** with the output and errors.
 - **Mode B, No retries (limit = 0):** hand off on the first failure (shows that over-tight limits lose recoverable documents).
 - **Mode C, Tight kill switch:** also stop on repeated evidence or the per-document spend cap `TIGHT_KILL_SWITCH_USD`; hidden while that variable is empty.
 - **Count selector:** 3–6 documents (default 3: invoices 1–3).
-- **Live:** stream attempt and check results before the lane receipt. The receipt includes the full attempt chain, stop reason, model-call count and cost.
+- **Presenter:** stream attempt and check results before the lane receipt, and label the candidate's initial attempt separately from retries. A candidate handoff shows the stop reason, unresolved checks, any unapproved extraction, and the input a person needs to supply. Show it in the receipt and Inspect for both runs and replays; it does not resume the invoice. Preserve model-call count and cost in the receipt.
 - **KPIs:** Role LLM calls (control → candidate) · Cost per accepted (% change) · Wasted token share (control → candidate) · Accepted documents (control → candidate, of N). **Wasted tokens** = tokens spent on attempts whose evidence key equals the previous attempt's key in the same document.
 
 ### 11.5 Scoreboard

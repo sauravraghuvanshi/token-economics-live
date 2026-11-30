@@ -77,20 +77,81 @@ export function agentLine(label, values) {
   return section;
 }
 
-function reasons(row) {
-  return (row.miss_reasons || []).map(reason => {
+function invoiceIssue(reason) {
+  const [code, field] = reason.split(":", 2);
+  switch (code) {
+    case "FX_RATE_UNAVAILABLE":
+      return field === "USD" || field === "EUR"
+        ? [`The simulated currency tool has no ${field} rate.`,
+          `Provide a verified ${field}-to-INR exchange rate for the invoice date and its source.`]
+        : ["The simulated currency tool could not convert the extracted currency.",
+          "Confirm the currency on the original invoice."];
+    case "MISSING_FIELD": {
+      const label = field === "gstin" ? "GSTIN" : field?.replaceAll("_", " ") || "required invoice information";
+      return [`Missing from the extraction: ${label}.`, `Provide the ${label} from the original invoice.`];
+    }
+    case "GSTIN_FORMAT":
+      return ["The GSTIN failed the format check.", "Provide the correct GSTIN from the original invoice."];
+    case "TOTAL_MISMATCH":
+      return ["The invoice total did not match the arithmetic.", "Confirm the correct total and taxes from the invoice."];
+    case "SUBTOTAL_MISMATCH":
+      return ["The subtotal did not match the line items.", "Confirm the printed subtotal and line amounts."];
+    case "LINE_MISMATCH":
+      return [`Quantity × unit price did not match the line amount for item ${field}.`,
+        `Confirm the quantity, unit price and line amount for item ${field}.`];
+    case "UNPARSEABLE_EXTRACTION":
+      return ["The extraction could not be read as structured invoice data.", "Provide a legible copy or transcription of the invoice."];
+    case "REVIEWER_REJECTED":
+      return ["The reviewer did not approve the extraction.", "Check the extracted fields against the original invoice and provide any corrections."];
+    default:
+      return [reason, "Review the original invoice and confirm any needed corrections."];
+  }
+}
+
+function reasons(row, omit = []) {
+  return (row.miss_reasons || []).filter(reason => !omit.includes(reason)).map(reason => {
     if (reason === "unparseable") return "The answer was not in the required format.";
     if (reason.startsWith("missing policy: ")) return reason.replace("missing policy: ", "Missing policy citation: ");
     if (reason.startsWith("required: ")) return `Required detail not found: ${reason.slice(10).replace(/^\\b(.*)\\b$/, "$1")}`;
     if (reason.startsWith("forbidden: ")) return reason.replace("forbidden: ", "Included a detail the check disallows: ");
     if (reason.startsWith("unexpected decision: ")) return reason.replace("unexpected decision: ", "Decision didn’t match the expected outcome: ");
-    if (reason.startsWith("FX_RATE_UNAVAILABLE:")) return `The simulated currency tool has no ${reason.split(":")[1]} rate.`;
-    if (reason === "TOTAL_MISMATCH") return "The invoice total did not match the arithmetic.";
-    if (reason === "SUBTOTAL_MISMATCH") return "The subtotal did not match the line items.";
-    if (reason.startsWith("LINE_MISMATCH:")) return `Quantity × unit price did not match the line amount (item index ${reason.split(":")[1]}).`;
-    if (reason === "REVIEWER_REJECTED") return "The reviewer did not approve the extraction.";
-    return reason;
+    return invoiceIssue(reason)[0];
   });
+}
+
+export function retryLabel(number, limit) {
+  if (number === 1) return "Initial attempt";
+  return `Retry ${number - 1}${limit == null ? "" : ` of ${limit - 1}`}`;
+}
+
+const handoffStops = {
+  "retry limit": "The retry limit was reached.",
+  "document token budget": "The document token budget was reached.",
+  "kill switch": "The document spend cap stopped further retries.",
+  "no new evidence": "The same evidence returned on consecutive attempts.",
+  "no retries": "This mode does not allow retries.",
+};
+
+function humanHandoff(detail, lane) {
+  if (lane !== "candidate" || detail?.outcome !== "handoff" || !detail.attempts?.length) return null;
+  const retries = detail.attempts.length - 1;
+  const tried = retries ? `The initial attempt and ${retries} ${retries === 1 ? "retry" : "retries"}` : "The initial attempt";
+  const issues = detail.errors.map(invoiceIssue);
+  const stop = handoffStops[detail.stop] || `Stopped: ${detail.stop}.`;
+  const what = [`${tried} did not pass.`, stop, ...issues.map(([why]) => why)];
+  const inputs = [...new Set(issues.map(([, input]) => input))];
+  const { output } = detail;
+  const draft = output && [output.invoice_number, output.invoice_date,
+    output.currency && Number.isFinite(output.total) && `${output.currency} ${num(output.total)}`].filter(Boolean).join(" · ");
+  const card = el("section", null, "handoff");
+  card.setAttribute("aria-label", "Human handoff");
+  const fields = el("dl");
+  fields.append(el("dt", "What happened"), el("dd", what.join(" ")));
+  if (draft) fields.append(el("dt", "Last extraction (unapproved)"), el("dd", draft));
+  fields.append(el("dt", "Input needed", "handoff-next"),
+    el("dd", inputs.join(" ") || "Review the original invoice and confirm any needed corrections."));
+  card.append(el("h3", "Human handoff"), fields);
+  return card;
 }
 
 function usageText(tokens) {
@@ -120,8 +181,9 @@ function laneCard(row, name, scale, lever, phase, openInspect) {
   const head = el("div", null, "lane-head");
   const numbers = el("div", null, "receipt-numbers");
   const cost = row.status === "price_missing" ? "Price missing" : t.cost_usd == null ? "Cost unavailable" : usd(t.cost_usd, 5);
-  const badge = el("strong", row.status === "error" ? "Error" : row.pass ? "✓ Pass" : "✕ Miss",
-    `receipt-grade ${row.status !== "error" && row.pass ? "pass" : "miss"}`);
+  const handoff = humanHandoff(d, name);
+  const badge = el("strong", handoff ? "Handoff" : row.status === "error" ? "Error" : row.pass ? "✓ Pass" : "✕ Miss",
+    `receipt-grade ${handoff ? "warn" : row.status !== "error" && row.pass ? "pass" : "miss"}`);
   const button = el("button", "Inspect");
   button.type = "button";
   button.setAttribute("aria-label", `Inspect ${row.request_id} ${name}`);
@@ -134,9 +196,11 @@ function laneCard(row, name, scale, lever, phase, openInspect) {
   if (agents && !cacheHit) cell.append(agents);
   if (lever === "prompt_caching" && row.status !== "error") cell.append(bar(tokens, scale));
   if (lever === "retry_killswitch" && d.attempts) {
-    const attempts = d.attempts.map(a => `Attempt ${a.number} ${a.errors.length ? "✕" : "✓"}`);
-    attempts.push(d.outcome === "accepted" ? "Accepted" : d.stop);
-    if (d.outcome === "handoff") attempts.push("Handoff");
+    const attempts = d.attempts.map(a => `${name === "candidate" ? retryLabel(a.number) : `Attempt ${a.number}`} ${a.errors.length ? "✕" : "✓"}`);
+    if (!handoff) {
+      attempts.push(d.outcome === "accepted" ? "Accepted" : d.stop);
+      if (d.outcome === "handoff") attempts.push("Handoff");
+    }
     cell.append(el("p", attempts.join(" → "), "receipt-detail attempt-chain"));
     if (d.attempts.some(a => a.arithmetic_reconciliation)) {
       cell.append(el("p", "Retry amounts checked against the printed inputs.", "receipt-detail"));
@@ -161,8 +225,9 @@ function laneCard(row, name, scale, lever, phase, openInspect) {
         : d.cache_action === "bypass" ? "Bypassed: no single exact pattern" : "Model used · cache miss";
     cell.append(el("p", text, `receipt-detail ${d.wrong_hit ? "miss" : cacheHit ? "pass" : ""}`));
   }
-  const messages = reasons(row).filter(reason => reason !== d.stop);
+  const messages = reasons(row, handoff ? [d.stop, ...d.errors] : [d.stop]);
   if (messages.length) cell.append(el("p", messages.join(" · "), "reason"));
+  if (handoff) cell.append(handoff);
   return cell;
 }
 
@@ -193,7 +258,9 @@ export function rows(config, lever, count, run, openInspect) {
     const lanes = el("div", null, "lane-grid");
     for (const name of Object.keys(laneLabels)) {
       const attempt = run.attempts?.get(`${request.id}/${name}`);
-      const attemptPhase = attempt && `Attempt ${attempt.number} of ${attempt.limit} · ${
+      const label = attempt && (name === "candidate" ? retryLabel(attempt.number, attempt.limit)
+        : `Attempt ${attempt.number} of ${attempt.limit}`);
+      const attemptPhase = label && `${label} · ${
         attempt.errors == null ? "running" : attempt.errors.length ? "checks failed" : "checks passed"}`;
       const phase = !run.results ? "Not run yet" : run.done ? "No result received"
         : event?.lanes.has(name) ? (attemptPhase || (run.source === "replay" ? "Playing…" : "Running…")) : "Waiting in queue";
@@ -226,12 +293,15 @@ export function inspect(row, lane, question, prefixCount, source, sourceLabel) {
   $("inspect-accessible-title").textContent = `${row.request_id} · ${lane}`;
   const intro = el("section", null, "inspect-summary");
   intro.append(pill(source, sourceLabel));
-  const result = row.status === "error" ? "Run error" : row.pass ? "Passed the checks" : "Did not pass";
+  const handoff = humanHandoff(row.lever_detail, lane);
+  const result = handoff ? "Needs human review" : row.status === "error" ? "Run error" : row.pass ? "Passed the checks" : "Did not pass";
   const cost = row.totals.cost_usd != null ? usd(row.totals.cost_usd, 5) : "Cost unavailable";
-  intro.append(el("p", question, "muted"), el("p", `${result} · ${cost} · ${latency(row.totals.latency_ms)}`),
-    el("p", row.answer_preview || "No answer returned."));
-  for (const reason of reasons(row)) intro.append(el("p", reason, "miss"));
+  intro.append(el("p", question, "muted"), el("p", `${result} · ${cost} · ${latency(row.totals.latency_ms)}`));
+  if (!handoff) intro.append(el("p", row.answer_preview || "No answer returned."));
+  const omit = handoff ? [row.lever_detail.stop, ...row.lever_detail.errors] : [];
+  for (const reason of reasons(row, omit)) intro.append(el("p", reason, "miss"));
   root.replaceChildren(intro);
+  if (handoff) root.append(handoff);
   const calls = row.calls || [];
   if (row.lever_detail?.cache_action === "hit") {
     root.append(el("p", calls.length ? "A saved answer was returned. The answer agent was not called; any lookup calls are listed below."
@@ -280,7 +350,7 @@ export function inspect(row, lane, question, prefixCount, source, sourceLabel) {
     if (call.transport_retries != null) article.append(el("small", `Transport retries: ${call.transport_retries}`, "muted"));
     root.append(article);
   }
-  if (row.lever_detail?.attempts) root.append(details("Evidence and handoff", row.lever_detail));
+  if (row.lever_detail?.attempts) root.append(details("Raw attempt evidence", row.lever_detail));
   if (row.miss_reasons?.length) root.append(details("Raw failed checks", row.miss_reasons));
   if (calls.some(call => call.sent?.prompt_cache_key || call.sent?.extra_body?.prompt_cache_key)) {
     root.append(el("p", "Cache hits may fall when more than about 15 requests per minute share one prefix and key.", "muted"));

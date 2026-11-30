@@ -104,7 +104,7 @@ function measured(lever, mode, run) {
       const stop = mode === "tight" ? "kill switch" : mode === "no_retries" ? "no retries" : "retry limit";
       const stopped = select(handed, d => d.stop === stop);
       return `Recovered after a retry: ${pair(recovered(run.results.filter(row => row.lane === "control")), recovered(changed))}. `
-        + `With the lever: ${plural(handed.length, "handoff")}; ${stopped.length} stopped by ${stop === "retry limit" ? "the three-retry limit" : stop === "no retries" ? "the zero-retry rule" : "the spend cap"}${examples(stopped)}.`;
+        + `With the lever: ${plural(handed.length, "handoff")}; ${stopped.length} stopped by ${stop === "retry limit" ? "the retry limit" : stop === "no retries" ? "the zero-retry rule" : "the spend cap"}${examples(stopped)}.`;
     }
     default: return "";
   }

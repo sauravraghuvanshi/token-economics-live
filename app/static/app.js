@@ -1,7 +1,7 @@
 import { experiments, laneLabels, orchestrationNote, pages, responsesExample, supportAgentNote } from "./components/briefs.js";
 import { metrics, readout } from "./components/evidence.js";
 import { byId as $, el, ist, json, pill, sourceText, usd } from "./components/format.js";
-import { agentLine, details, inspect, layout, modeLabel, rows, scoreboard } from "./components/render.js";
+import { agentLine, details, inspect, layout, modeLabel, retryLabel, rows, scoreboard } from "./components/render.js";
 
 const state = {
   config: null, status: null, active: null, lever: "prompt_caching", tabs: {}, mode: {}, count: {},
@@ -118,6 +118,13 @@ function statusUI() {
   }
   if (source === "fake" || run.recording_source === "fake") {
     messages.push(["Data source", "Synthetic answers, token counts, timings and test prices. No Azure calls.", "muted"]);
+  }
+  if (source === "replay" && state.lever === "retry_killswitch") {
+    const cap = state.config.retry_attempts.candidate;
+    const earlier = [...run.attempts.values()].some(a => a.lane === "candidate" && a.limit > cap)
+      || run.results.some(row => row.lane === "candidate" && row.lever_detail.attempts?.length > cap);
+    if (earlier) messages.push(["Earlier retry policy",
+      `This replay used a higher retry cap. New runs allow one initial attempt and up to ${cap - 1} retries with the lever.`, "warn"]);
   }
   const banners = $("banners");
   const text = JSON.stringify(messages);
@@ -320,7 +327,7 @@ function retryMonitor(run) {
     let text = "Waiting for the first invoice.";
     if (attempt) {
       const { request_id, number, limit, errors, repeated } = attempt;
-      const label = number === 1 ? "Initial attempt" : `Retry ${number - 1} of ${limit - 1}`;
+      const label = retryLabel(number, limit);
       const outcome = attempt.stop || (errors == null ? "running"
         : errors.length ? repeated ? "same error" : "checks failed" : "checks passed");
       node.className = errors?.length ? "warn" : errors ? "pass" : "";

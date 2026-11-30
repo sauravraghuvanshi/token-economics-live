@@ -11,7 +11,7 @@ from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[1]
-MAX_DOCUMENT_RETRIES = 3
+MAX_DOCUMENT_RETRIES = 2
 
 
 def valid_project_endpoint(url: str) -> bool:

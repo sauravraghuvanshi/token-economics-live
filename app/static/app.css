@@ -298,11 +298,22 @@ progress { display: block; width: min(100%, 11rem); height: .35rem; margin: .25r
 .receipt-grade { padding: .08rem .36rem; border: 1px solid currentColor; border-radius: .3rem; font-size: .82rem; }
 .receipt-grade.pass { background: var(--pass-fill); }
 .receipt-grade.miss { background: var(--miss-fill); }
+.receipt-grade.warn { background: var(--warn-fill); }
 .lane > .token-stack { margin: .35rem 0 .21rem; }
 .lane > small { color: var(--muted); font-size: .87rem; }
 .receipt-detail, .reason { margin-top: .19rem; font-size: .92rem; line-height: 1.43; }
 .reason { color: var(--miss); }
 .attempt-chain { font-variant-numeric: tabular-nums; }
+.handoff {
+  margin-block-start: .55rem; padding: .65rem .8rem; border-inline-start: 3px solid var(--warn);
+  border-radius: .35rem; background: var(--warn-fill); overflow-wrap: anywhere;
+}
+.handoff h3 { color: var(--warn); font: 600 1.25rem/1.1 var(--serif); }
+.handoff dl { margin: .4rem 0 0; font-size: .91rem; line-height: 1.42; }
+.handoff dt { color: var(--warn); font-weight: 650; }
+.handoff dd { margin: .08rem 0 .36rem; }
+.handoff dt.handoff-next { border-block-start: 1px solid var(--line); padding-block-start: .35rem; }
+.handoff dd:last-child { margin-block-end: 0; font-weight: 600; }
 .cache-panel { align-self: start; padding: .78rem; border: 1px solid var(--line); border-top: 2px solid var(--accent); border-radius: var(--radius); background: var(--sheet); overflow-wrap: anywhere; }
 .cache-title { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .37rem; margin-bottom: .27rem; }
 .cache-title h2 { font-size: 1.45rem; }

@@ -61,7 +61,7 @@ replay the latest saved run for the selected mode.
 | Prompt caching | The question comes before the shared policies, so the leading text changes. | Put the shared policies first so the model can reuse the stable prefix. Every answer is still generated. | Watch cache reads and writes while asking about invoice reissues, audit logs, and seats. |
 | Model routing | Send every question to the frontier model. | Guided Foundry routing sends routine questions to GPT-4.1-mini and harder ones to GPT-6.1 Sol. | Compare a billing-date question with a multi-part service-credit calculation. Inspect the model that actually answered and the cost of choosing it. |
 | Response caching | Generate each answer from scratch. | Replay a saved answer only when the topic and relevant facts match. Grade it again against the new question. | A reworded card refund can reuse an answer; an account-credit refund cannot. **Naive similarity** shows what goes wrong when wording alone decides. |
-| Retry & kill switch | Retry failed invoices up to six total attempts, including on repeated FX errors. | Allow one initial attempt and at most three retries. Hand off unresolved invoices; a tighter budget can stop earlier. | Contrast a recoverable OCR error with a simulated currency outage. **Stop baseline retries** prevents new baseline retries without stopping the other lane. |
+| Retry & kill switch | Retry failed invoices up to six total attempts, including on repeated FX errors. | Allow one initial attempt and at most two retries, or stop sooner at the budget. The handoff shows the blocker and input needed. | Contrast a recoverable OCR error with a simulated currency outage. **Stop baseline retries** prevents new baseline retries without stopping the other lane. |
 
 ## Highlights
 
@@ -86,6 +86,7 @@ That's five rounds of all nine modes at both default sizes (five questions or
 three invoices) and full sizes (10 questions or six invoices). These comparisons
 ran through the deployed streaming API; the automated browser suite used Fake
 mode. Percentages below are cost per accepted outcome at configured list rates.
+These historical recordings used the previous retry cap.
 
 | Mode | Accepted, without → with | Measured result across five full-size rounds |
 |---|---:|---|

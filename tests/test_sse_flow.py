@@ -134,14 +134,17 @@ def test_two_completed_runs_of_every_mode_and_replay(api, lever, mode):
         assert len(control[1]["lever_detail"]["attempts"]) == 2 and control[1]["pass"]
         assert candidate[2]["lever_detail"]["outcome"] == "handoff"
         if mode == "guardrails":
-            for fault, row in (("inv-03", candidate[2]), ("inv-06", candidate[5])):
-                assert len(row["lever_detail"]["attempts"]) == 4
-                assert any(a["repeated"] for a in row["lever_detail"]["attempts"][1:])
-                assert row["lever_detail"]["stop"] == "retry limit"
-                receipt = events.index(("lane_result", row))
-                assert [(name, data["number"]) for name, data in events[:receipt] if name.startswith("attempt_")
-                        and data["lane"] == "candidate" and data["request_id"] == fault] == [
-                    (event, attempt) for attempt in range(1, 5) for event in ("attempt_started", "attempt_checked")
+            for index, currency in ((2, "USD"), (5, "EUR")):
+                row = candidate[index]
+                detail = row["lever_detail"]
+                assert [a["number"] for a in detail["attempts"]] == [1, 2, 3]
+                assert any(a["repeated"] for a in detail["attempts"][1:])
+                assert detail["stop"] == "retry limit" and detail["outcome"] == "handoff" and not row["pass"]
+                assert detail["errors"] == [f"FX_RATE_UNAVAILABLE:{currency}"] and detail["output"]["currency"] == currency
+                assert len(control[index]["lever_detail"]["attempts"]) == 6
+                assert [(name, data["number"], data["limit"]) for name, data in events if name.startswith("attempt_")
+                        and data["lane"] == "candidate" and data["request_id"] == row["request_id"]] == [
+                    (event, attempt, 3) for attempt in (1, 2, 3) for event in ("attempt_started", "attempt_checked")
                 ]
             assert candidate[1]["pass"] and candidate[4]["pass"]
             extracts = [call["sent"]["messages"][1]["content"] for call in candidate[4]["calls"]

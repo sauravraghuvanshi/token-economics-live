@@ -273,9 +273,15 @@ without disabling CI.
    hits. Five requests won't show `rc-06`. Confirm **Fact-guarded** preserves
    the plan and refund destination; `rc-09` is an additional English card-refund
    paraphrase, and the two-topic `rc-10` should bypass.
-4. Confirm the candidate stops after one initial attempt and three retries on
-   the runaway invoices in **Three-retry guardrail**. Press **Stop baseline
-   retries** in a separate run and check that the other lane still finishes.
+4. Confirm the candidate stops after one initial attempt and two retries on
+   the runaway invoices in **Two-retry guardrail**. The **Human handoff**
+   in the candidate receipt and **Inspect** shows what failed, the last
+   unapproved extraction, and the input needed. For the USD or EUR fixtures,
+   that's a verified exchange rate to INR for the invoice date and its source.
+   The handoff does not resume or approve the invoice. Older recordings retain
+   their original attempt counts and are marked when they used a higher cap.
+   Press **Stop baseline retries** in a separate run and check that the other
+   lane still finishes.
    Set `TIGHT_KILL_SWITCH_USD` using the
    measured spend so that tight mode stops early and hands off. First attempts
    on the runaway invoices cost $0.0002912–$0.0003072 in calibration, so this

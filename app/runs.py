@@ -42,7 +42,7 @@ TABS: dict[str, dict[str, Any]] = {
     },
     "retry_killswitch": {
         "title": "Retry & kill switch", "subtitle": "Keep retries that fix real errors; stop loops that never change.",
-        "modes": {"guardrails": "Three-retry guardrail", "no_retries": "No retries",
+        "modes": {"guardrails": "Two-retry guardrail", "no_retries": "No retries",
                   "tight": "Tight kill switch"},
     },
 }

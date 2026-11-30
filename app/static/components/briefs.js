@@ -22,7 +22,7 @@ export const pages = {
   retry_killswitch: {
     intro: "The same invoices, checks and simulated currency tool in both lanes. Which failures are worth another try?",
     baseline: "Retry failures even when the error repeats, until the safety ceiling or the presenter stops new retries.",
-    receipt: "Retries reconcile totals only when both readings agree on the printed inputs. A handoff is not a pass.",
+    receipt: "A human handoff explains why the retries stopped and what input is needed. It does not count as a pass.",
     acceptance: "An invoice is accepted only if it passes the app’s validation and the reviewer approves it.",
   },
   scoreboard: {
@@ -96,11 +96,11 @@ export const experiments = {
     ],
   },
   guardrails: {
-    change: "Allow one initial attempt and at most three retries. If the invoice still fails, hand it off with the errors.",
-    watch: "A retry can fix an extraction error but not the simulated currency outage. Compare four attempts with the baseline ceiling, or stop the baseline yourself.",
+    change: "Make the initial attempt, then retry at most twice per invoice. If it still fails, stop and show a human handoff.",
+    watch: "A retry can fix an extraction error, but the simulated currency outage needs a verified rate. Compare Retry 2 with the baseline safety ceiling.",
     steps: [
       ...retrySetup,
-      "Stop after three retries or sooner at the document token budget. An authorized presenter can stop new baseline retries without stopping this lane.",
+      "Stop after two retries or sooner at the document token budget. An authorized presenter can stop new baseline retries without stopping this lane.",
     ],
   },
   no_retries: {
@@ -119,7 +119,7 @@ export const experiments = {
     watch: "Look for where the cap triggers. It can stop a runaway loop, but it can also stop a recoverable invoice too soon.",
     steps: [
       ...retrySetup,
-      "Stop at repeated evidence or the attempt or token limit, even if the document still fails.",
+      "Stop at repeated evidence, the document token limit or the second retry, even if the document still fails.",
       "Check the spend cap after each failed attempt. One paid attempt can cross it; a cap is not a refund. Compare handoffs with successful retries.",
     ],
   },

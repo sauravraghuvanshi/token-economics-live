@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from playwright.sync_api import Browser, Cookie, Page, Request, expect, sync_playwright
+from playwright.sync_api import Browser, Cookie, Locator, Page, Request, expect, sync_playwright
 
 
 def sign_in(browser: Browser, base_url: str) -> list[Cookie]:
@@ -82,15 +82,65 @@ def start_run(page: Page, count: int, code: str | None, timeout: int = 5_000) ->
     expect(page.locator("#requests .lane-head")).to_have_count(count * 2)
 
 
+def lane_receipt(page: Page, request_id: str, lane: str) -> Locator:
+    return page.locator(".lane").filter(
+        has=page.get_by_role("button", name=f"Inspect {request_id} {lane}", exact=True)
+    )
+
+
+def verify_retry_handoffs(page: Page, mode: str, count: int) -> None:
+    stop = {
+        "guardrails": "The retry limit was reached.",
+        "no_retries": "This mode does not allow retries.",
+        "tight": "The document spend cap stopped further retries.",
+    }[mode]
+    guardrails = mode == "guardrails"
+    chain = "Initial attempt ✕ → Retry 1 ✕ → Retry 2 ✕" if guardrails else "Initial attempt ✕"
+    fixtures = [("inv-03", "USD", "NWA-20931", "6,000"), ("inv-06", "EUR", "FD-2026-118", "5,000")]
+    for request_id, currency, number, total in fixtures[:2 if count == 6 else 1]:
+        receipt = lane_receipt(page, request_id, "candidate")
+        expect(receipt.locator(".attempt-chain")).to_have_text(chain)
+        expect(receipt.locator(".receipt-grade")).to_have_text("Handoff")
+        expect(receipt.get_by_text("FX tool simulated", exact=False)).to_be_visible()
+        handoff = receipt.get_by_role("region", name="Human handoff")
+        expect(handoff).to_contain_text(stop)
+        expect(handoff).to_contain_text(f"The simulated currency tool has no {currency} rate.")
+        expect(handoff).to_contain_text("Last extraction (unapproved)")
+        expect(handoff).to_contain_text(re.compile(fr"{number} · .+ · {currency} {total}"))
+        expect(handoff).to_contain_text("Input needed")
+        expect(handoff).to_contain_text(f"a verified {currency}-to-INR exchange rate for the invoice date and its source")
+        baseline = lane_receipt(page, request_id, "control")
+        expect(baseline.locator(".attempt-chain")).to_contain_text(re.compile(r"Attempt 6.*safety ceiling"))
+        expect(baseline.get_by_role("region", name="Human handoff")).to_have_count(0)
+
+    expect(lane_receipt(page, "inv-01", "candidate").locator(".receipt-grade")).to_have_text("✓ Pass")
+    expect(lane_receipt(page, "inv-01", "candidate").get_by_role("region", name="Human handoff")).to_have_count(0)
+    if mode == "no_retries":
+        handoff = lane_receipt(page, "inv-02", "candidate").get_by_role("region", name="Human handoff")
+        expect(handoff).to_contain_text("Confirm the correct total and taxes from the invoice.")
+    if guardrails:
+        expect(lane_receipt(page, "inv-02", "candidate").locator(".attempt-chain")).to_have_text(
+            "Initial attempt ✕ → Retry 1 ✓ → Accepted"
+        )
+        opener = page.get_by_role("button", name="Inspect inv-03 candidate", exact=True)
+        opener.click()
+        drawer = page.get_by_role("dialog", name="inv-03 · candidate")
+        handoff = drawer.get_by_role("region", name="Human handoff")
+        expect(drawer.get_by_text("Needs human review", exact=False)).to_be_visible()
+        expect(handoff).to_contain_text("The initial attempt and 2 retries did not pass.")
+        expect(handoff).to_contain_text("a verified USD-to-INR exchange rate")
+        verify_layout(page)
+        page.keyboard.press("Escape")
+        expect(opener).to_be_focused()
+
+
 def verify_fake_mode(page: Page, title: str, mode: str, count: int, code: str | None) -> None:
     open_mode(page, title, mode)
     start_run(page, count, code)
     expect(page.locator("#status")).to_have_text("FAKE DATA")
 
-    def candidate(request_id: str):
-        return page.locator(".lane").filter(
-            has=page.get_by_role("button", name=f"Inspect {request_id} candidate", exact=True)
-        )
+    def candidate(request_id: str) -> Locator:
+        return lane_receipt(page, request_id, "candidate")
 
     if mode == "default":
         expect(candidate("pc-01").get_by_text(re.compile(r"\d written"))).to_be_visible()
@@ -121,14 +171,7 @@ def verify_fake_mode(page: Page, title: str, mode: str, count: int, code: str | 
         for request_id in ("rc-03", "rc-06"):
             expect(candidate(request_id).get_by_text("Wrong answer from cache", exact=False)).to_be_visible()
     else:
-        expected = {"guardrails": "retry limit", "no_retries": "no retries", "tight": "kill switch"}[mode]
-        expect(candidate("inv-03").get_by_text(re.compile(fr"→ {expected} → Handoff"))).to_be_visible()
-        if mode == "guardrails":
-            expect(candidate("inv-03").get_by_text(re.compile(r"Attempt 4 .*retry limit"))).to_be_visible()
-        expect(candidate("inv-03").get_by_text("FX tool simulated", exact=False)).to_be_visible()
-        expect(page.locator(".lane").filter(
-            has=page.get_by_role("button", name="Inspect inv-03 control", exact=True)
-        ).get_by_text(re.compile(r"Attempt 6.*safety ceiling"))).to_be_visible()
+        verify_retry_handoffs(page, mode, count)
 
     verify_howto(page, "FAKE DATA")
     verify_layout(page)
@@ -280,6 +323,13 @@ def main() -> None:
                 for mode in tab["modes"]:
                     verify_fake_mode(page, tab["title"], mode, tab["max"], code)
 
+            open_mode(page, "Retry & kill switch", "guardrails")
+            expect(page.locator("#mode option:checked")).to_have_text("Two-retry guardrail")
+            page.get_by_role("button", name="Replay last run").click()
+            expect(page.locator("#status")).to_have_text(re.compile(r"^REPLAY · recorded .+ IST · FAKE DATA$"))
+            expect(page.locator("#progress")).to_have_text("12/12 lane results · complete")
+            expect(page.get_by_text("Earlier retry policy", exact=False)).to_have_count(0)
+            verify_retry_handoffs(page, "guardrails", 6)
             page.get_by_role("button", name="Prompt caching", exact=True).click()
             verify_inspect(page, "candidate")
             before = page.locator("#kpis").inner_text()
