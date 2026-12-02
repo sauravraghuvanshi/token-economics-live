@@ -40,6 +40,19 @@ buys too few usable results.
 
 When the [Microsoft sign-in gate](docs/operator-guide.md#microsoft-sign-in-for-the-hosted-demo)
 is enabled, choose a work or school account in the demo's Entra directory.
+The app opens in **Demo Mode**: cost per accepted outcome and latency come first,
+with a strategy and brief quality verdict on each lever card. Open **View History**
+for that lever's runs, or **Open experiment** to run or replay a comparison.
+**Best Outcome** is reserved for comparable savings that held quality; archived
+or non-qualifying measurements are shown as current outcomes.
+
+Switch to **Self-Drive Mode** for the full setup, implementation guidance,
+receipts, and Scoreboard, without changing your selected experiment or its result.
+The Scoreboard's **Power-user month** calculator defaults to **Prompt caching ·
+Policies first** when available, **2,000** monthly requests, and a **$25** seat.
+In Demo Mode, open **Seat economics** for the calculator and the illustrative
+$25 seat / $200 AI-cost example, or **Combined comparison** to run all levers together.
+
 Pick a lever and select **Replay last run** to watch a recorded comparison
 without an access code or model calls. For a fresh Live run, choose a workload
 size, select **Run**, and enter the code provided by the demo operator.
@@ -54,6 +67,12 @@ The [included recordings](replays/) cover all nine modes at full size.
 [Play them offline](#replay-a-live-recording-offline), or use the hosted app to
 replay the latest saved run for the selected mode.
 
+The combined comparison runs the same support tickets and invoices in both
+lanes. It divides the total measured model spend (including classification and
+failed attempts) by accepted outcomes, and checks acceptance separately for
+support and invoices. It does not add the individual savings percentages or
+change the Scoreboard. Combined Replay is enabled only when a recording exists.
+
 ## Example use cases
 
 | Experiment | Without the lever | With the lever | What to watch |
@@ -61,7 +80,7 @@ replay the latest saved run for the selected mode.
 | Prompt caching | The question comes before the shared policies, so the leading text changes. | Put the shared policies first so the model can reuse the stable prefix. Every answer is still generated. | Watch cache reads and writes while asking about invoice reissues, audit logs, and seats. |
 | Model routing | Send every question to the frontier model. | Guided Foundry routing sends routine questions to GPT-4.1-mini and harder ones to GPT-6.1 Sol. | Compare a billing-date question with a multi-part service-credit calculation. Inspect the model that actually answered and the cost of choosing it. |
 | Response caching | Generate each answer from scratch. | Replay a saved answer only when the topic and relevant facts match. Grade it again against the new question. | A reworded card refund can reuse an answer; an account-credit refund cannot. **Naive similarity** shows what goes wrong when wording alone decides. |
-| Retry & kill switch | Retry failed invoices up to six total attempts, including on repeated FX errors. | Allow one initial attempt and at most two retries, or stop sooner at the budget. The handoff shows the blocker and input needed. | Contrast a recoverable OCR error with a simulated currency outage. **Stop baseline retries** prevents new baseline retries without stopping the other lane. |
+| Attempts & kill switch | Allow up to six attempts per invoice, even if the FX error repeats. | The **Three-attempt guardrail** allows up to three attempts per invoice, or fewer if the token budget is reached. The handoff shows the blocker and input needed. | Contrast a recoverable OCR error with a simulated currency outage. **Stop extra baseline attempts** lets the current attempt finish and keeps the lever lane running. |
 
 ## Highlights
 
@@ -86,7 +105,7 @@ That's five rounds of all nine modes at both default sizes (five questions or
 three invoices) and full sizes (10 questions or six invoices). These comparisons
 ran through the deployed streaming API; the automated browser suite used Fake
 mode. Percentages below are cost per accepted outcome at configured list rates.
-These historical recordings used the previous retry cap.
+These historical guardrail recordings used a four-attempt cap; new guardrail runs allow up to three.
 
 | Mode | Accepted, without → with | Measured result across five full-size rounds |
 |---|---:|---|
@@ -96,9 +115,9 @@ These historical recordings used the previous retry cap.
 | Small-only | 10/10 → 10/10 | 72.35–74.45% lower cost; no quality loss observed in these rounds |
 | Fact-guarded cache | 10/10 → 10/10 | 37.23–39.08% lower cost, four saved answers, and zero provider cache reads or writes in either lane |
 | Naive similarity | 10/10 → 8/10 | Both changed-fact hits failed as expected |
-| Three-retry guardrail | 4/6 → 4/6 | Six baseline attempts versus four with the lever on each simulated FX failure |
-| No retries | 4/6 → 2/6 | Recoverable invoices were handed off as expected |
-| Tight kill switch | 4/6 → 2/6 | The spend limit stopped retries after failed first attempts |
+| Guardrail (previous cap) | 4/6 → 4/6 | Six baseline attempts versus four with the lever on each simulated FX failure |
+| Single attempt | 4/6 → 2/6 | Recoverable invoices were handed off as expected |
+| Tight kill switch | 4/6 → 2/6 | The spend limit stopped processing after failed first attempts |
 
 Guided Foundry used GPT-4.1-mini for six answers and GPT-6.1 Sol for four in
 every full-size round; the default split was three and two. Full-size support

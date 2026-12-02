@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Any
 
+from .dataset import COMBINED_LEVER
 from .prompts import ANSWER_SCHEMA, EXTRACT_SCHEMA, responses_format
 from .settings import Settings
 
@@ -48,7 +49,7 @@ def lane_keys(lever: str, mode: str) -> dict[str, tuple[str, ...]]:
     if lever == "retry_killswitch":
         return {"control": ("invoice-baseline",), "candidate": ("invoice-lever",)}
     candidate: tuple[str, ...]
-    if lever != "model_routing":
+    if lever not in {"model_routing", COMBINED_LEVER}:
         candidate = ("support-lever",)
     elif mode == "foundry_router":
         candidate = ("support-lever-router",)

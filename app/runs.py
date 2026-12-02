@@ -10,7 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 from .calls import CallSession
-from .dataset import WORKLOAD_VERSION, Dataset, Invoice, Request
+from .dataset import COMBINED_LEVER, WORKLOAD_VERSION, Dataset, Invoice, Request
 from .foundry import CallContext, ModelClient, ModelError
 from .grading import grade, parse_answer
 from .guards import SpendLimit, SpendWindow
@@ -19,6 +19,7 @@ from .levers.model_routing import route
 from .levers.prompt_caching import answer
 from .levers.response_cache import ResponseCache
 from .levers.retry_killswitch import document
+from .presenter import benchmark_key, first_input_reads
 from .pricing import PriceBook, usd
 from .recordings import Recordings
 from .settings import Settings
@@ -41,8 +42,8 @@ TABS: dict[str, dict[str, Any]] = {
         "modes": {"fact_guarded": "Fact-guarded cache", "naive": "Naive similarity · trap"},
     },
     "retry_killswitch": {
-        "title": "Retry & kill switch", "subtitle": "Keep retries that fix real errors; stop loops that never change.",
-        "modes": {"guardrails": "Two-retry guardrail", "no_retries": "No retries",
+        "title": "Attempts & kill switch", "subtitle": "Give fixable errors another attempt without letting failures loop.",
+        "modes": {"guardrails": "Three-attempt guardrail", "no_retries": "Single attempt",
                   "tight": "Tight kill switch"},
     },
 }
@@ -99,6 +100,7 @@ class Demo:
         self.active: asyncio.Task | None = None
         self.active_run_id: str | None = None
         self.missing: set[str] = set()
+        self.benchmark = benchmark_key(settings, prices)
 
     @property
     def busy(self) -> bool:
@@ -116,6 +118,10 @@ class Demo:
                 del self.registry[oldest]
 
     def workload(self, lever: str) -> Sequence[Request | Invoice]:
+        if lever == COMBINED_LEVER:
+            requests = self.data.requests
+            return [*requests["response_cache"][:self.settings.max_request_count - 1],
+                    requests["model_routing"][2], *self.data.invoices]
         return self.data.invoices if lever == "retry_killswitch" else self.data.requests[lever]
 
     def start(self, lever: str, mode: str, count: int) -> Run:
@@ -156,6 +162,8 @@ class Demo:
             run.finish()
 
     def write_board(self, run: Run) -> None:
+        if run.lever == COMBINED_LEVER:
+            return
         try:
             self.recordings.update_scoreboard({
                 "lever": run.lever, "mode": run.mode, "count": run.count, "source": run.source,
@@ -171,19 +179,34 @@ class Demo:
     def measure(self, run: Run) -> dict[str, Any]:
         return kpis(run.results, lever=run.lever, mode=run.mode, baseline_stop_requested=run.baseline_stop_requested)
 
+    def write_demo_history(self, run: Run, summary: dict[str, Any]) -> None:
+        try:
+            self.recordings.add_demo_run({
+                "run_id": run.id, "lever": run.lever, "mode": run.mode, "count": run.count,
+                "source": run.source, "results_source": run.source, "started_at": run.started_at,
+                "summary": summary, "workload_version": WORKLOAD_VERSION, "benchmark": self.benchmark,
+                "prices_verified": self.prices_verified, "earlier_policy": False,
+                "first_input_reads": first_input_reads(run.results),
+            })
+        except (OSError, ValueError, KeyError) as error:
+            LOG.error("Could not save demo history for run %s (%s).", run.id, type(error).__name__)
+            run.emit("run_error", {"message": "The run finished, but Demo history could not be saved.", "fatal": False})
+
     def session(self, ctx: CallContext) -> CallSession:
         if self.client is None:
             raise ModelError("The live client is not available.")
         return CallSession(self.client, self.prices, ctx, self.spend if self.settings.source == "live" else None)
 
-    async def lane(self, run: Run, row: Request | Invoice, index: int, lane: str) -> dict[str, Any]:
+    async def lane(self, run: Run, row: Request | Invoice, index: int, lane: str,
+                   combined_cache: ResponseCache | None) -> dict[str, Any]:
+        started = time.monotonic()
         calls = self.session(CallContext(run.lever, run.mode, lane, row.id, index))
         detail: dict[str, Any] = {}
         reasons: list[str] = []
         preview = ""
         status = "ok"
         try:
-            detail, preview, reasons = await self.process(run, row, calls)
+            detail, preview, reasons = await self.process(run, row, calls, combined_cache)
         except (ModelError, SpendLimit) as error:
             status, reasons = "error", [str(error)]
         missing = [item for call in calls.calls for item in call.get("missing_prices", [])]
@@ -193,18 +216,21 @@ class Demo:
             if status == "ok":
                 status = "price_missing"
         passed = not [reason for reason in reasons if not reason.startswith("price missing: ")]
+        latency_ms = (round((time.monotonic() - started) * 1000)
+                      if combined_cache is not None and calls.live else sum(c["latency_ms"] for c in calls.calls))
         calls.report(passed)
         return {
             "run_id": run.id, "idx": index + 1, "request_id": row.id, "lane": lane, "status": status,
             "calls": calls.calls, "totals": {"cost_usd": usd(calls.cost) if status == "ok" else None,
-                                            "latency_ms": sum(c["latency_ms"] for c in calls.calls),
+                                            "latency_ms": latency_ms,
                                             "tokens": calls.tokens},
             "pass": passed, "miss_reasons": reasons, "lever_detail": detail,
             "answer_preview": preview,
+            **({"cohort": "invoices" if isinstance(row, Invoice) else "support"} if combined_cache is not None else {}),
         }
 
     async def process(self, run: Run, row: Request | Invoice,
-                      calls: CallSession) -> tuple[dict[str, Any], str, list[str]]:
+                      calls: CallSession, combined_cache: ResponseCache | None) -> tuple[dict[str, Any], str, list[str]]:
         if isinstance(row, Invoice):
             def progress(event: str, data: dict[str, Any]) -> None:
                 run.emit(event, {**data, "request_id": row.id, "lane": calls.context.lane})
@@ -212,7 +238,18 @@ class Demo:
             return await document(calls, self.settings, row, progress, lambda: run.baseline_stop_requested)
         ticket = f"{run.id[:8]}-{row.id}"
         detail: dict[str, Any] = {}
-        if run.lever == "model_routing":
+        if combined_cache is not None:
+            if calls.context.lane == "control":
+                reply = await answer(calls, self.settings, self.data.policies, row.text, run.started_at, ticket,
+                                     policies_first=False, cache_prompt=False)
+                text = str(reply.result)
+            else:
+                async def generate():
+                    return await route(calls, self.settings, self.data.policies, row.text, run.started_at, ticket,
+                                       cache_key=f"tokecon-combined:{run.id}")
+
+                text, detail = await combined_cache.lookup(calls, row.text, run.started_at, ticket, generate=generate)
+        elif run.lever == "model_routing":
             reply, detail = await route(calls, self.settings, self.data.policies, row.text, run.started_at, ticket)
             detail["expected_tier"] = row.tier
             text = str(reply.result)
@@ -231,6 +268,8 @@ class Demo:
 
     async def run(self, run: Run) -> None:
         try:
+            combined_cache = (ResponseCache(self.settings, self.data.policies, self.data.patterns)
+                              if run.lever == COMBINED_LEVER else None)
             if run.lever == "response_cache":
                 self.cache.clear(run.mode)
             run.emit("run_started", {"lever": run.lever, "mode": run.mode, "count": run.count,
@@ -242,7 +281,7 @@ class Demo:
                     run.emit("request_started", {"idx": index + 1, "request_id": row.id, "lane": lane,
                                                  "text": row.text if isinstance(row, Request) else row.title})
                 async with asyncio.TaskGroup() as group:
-                    tasks = [group.create_task(self.lane(run, row, index, lane)) for lane in
+                    tasks = [group.create_task(self.lane(run, row, index, lane, combined_cache)) for lane in
                              ("control", "candidate")]
                     for future in asyncio.as_completed(tasks):
                         result = await future
@@ -267,6 +306,7 @@ class Demo:
                     LOG.error("Could not save replay for run %s.", run.id)
                     run.emit("run_error", {"message": "The run finished, but the recording could not be saved.",
                                            "fatal": False})
+            self.write_demo_history(run, run.summary)
             if comparable:
                 self.write_board(run)
             if run.source == "live":

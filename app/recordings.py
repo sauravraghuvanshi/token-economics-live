@@ -16,6 +16,7 @@ class Recordings:
     def __init__(self, cfg: Settings):
         self.cfg = cfg
         self.board = cfg.data_dir / "scoreboard.json"
+        self.history = cfg.data_dir / "demo-history.json"
 
     def path(self, lever: str, mode: str, suffix: str = "") -> Path:
         return self.cfg.recordings / f"{lever}-{mode}{suffix}.json"
@@ -61,3 +62,15 @@ class Recordings:
         old = [other for other in self.scoreboard()
                if (other["lever"], other["mode"]) != (row["lever"], row["mode"])]
         save_json(self.board, [row, *old])
+
+    def demo_history(self) -> list[dict[str, Any]]:
+        if not self.history.exists():
+            return []
+        rows = json.loads(self.history.read_text(encoding="utf-8"))
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise ValueError("Invalid demo history.")
+        return [row for row in rows if row.get("workload_version") == WORKLOAD_VERSION]
+
+    def add_demo_run(self, row: dict[str, Any]) -> None:
+        others = [other for other in self.demo_history() if other["run_id"] != row["run_id"]]
+        save_json(self.history, [row, *others])

@@ -45,7 +45,7 @@ Never call a real model from CI: tests run with FOUNDRY_MODE=fake.
 
 **Inspiration (pattern only).** Drew Robbins showed a demo app called "Token Economics" in the Microsoft Tech Guru session *Runtime Tokenomics: Routing, Caching & Model Optimisation* (19 Nov 2026). Reproduce its interaction pattern with our own code and data; do not copy his code or data:
 
-- One tab per lever: Prompt Caching, Model Router, Semantic Caching, Retry & Kill Switch.
+- One tab per lever: Prompt Caching, Model Router, Semantic Caching, Attempts & kill switch.
 - A mode switch per tab, a "Run N requests" button, and four KPI cards (for example "Total cost $control → $candidate", "Savings % lower", "Cached input share 0% → x%", "Accepted 3/3 pass").
 - One row per request with Control and Candidate side by side: model used, tokens, cost, pass or miss; on the caching tab a stacked token bar (uncached input, cache write, cached read, output).
 - A "How to Implement" button that opens a control-versus-candidate code diff, a dark-mode toggle, and a green "Azure Foundry Live" status pill.
@@ -57,7 +57,7 @@ Never call a real model from CI: tests run with FOUNDRY_MODE=fake.
 ## 2. What the presenter must be able to do
 
 1. Open the App Service URL on a laptop at the venue and see a green **"Foundry live"** pill (or a red pill with the reason).
-2. Pick a lever tab, pick a mode, choose **N = 5–10 requests** (default 5; the Retry tab uses 3–6 documents), and press **Run**.
+2. Pick a lever tab, pick a mode, choose **N = 5–10 requests** (default 5; the Attempts tab uses 3–6 documents), and press **Run**.
 3. Watch each request appear as it completes: Control and Candidate side by side with the model that answered, tokens (uncached input, cached read, cache write, output, reasoning), latency, cost and pass or miss.
 4. Watch the four KPI cards update live after every result.
 5. Click any request to open an **Inspect** drawer: the exact messages sent (the cached prefix collapsed, with its token count), the answer, the raw `usage` block, and the cost calculation line by line.
@@ -132,9 +132,9 @@ All deployments use **Global Standard** unless the region requires otherwise. De
 | Env var | Default deployment name | Model | Used by | Notes |
 |---|---|---|---|---|
 | `FRONTIER_DEPLOYMENT` | `gpt-6.1-sol` | GPT-6.1 Sol, or the newest GPT-5.6-family-or-later model available in your region | Control lane of tabs 1–3; frontier tier | Explicit cache breakpoints, `prompt_cache_options` and `cache_write_tokens` need the GPT-5.6 family or later on Standard deployments. Earlier models still cache automatically (set `PROMPT_CACHE_MODE=auto`) |
-| `SMALL_DEPLOYMENT` | `gpt-4.1-mini` | A small, cheap chat model | Small tier for the decision router and the trap mode; Retry tab extractor | Must support JSON-schema structured outputs |
+| `SMALL_DEPLOYMENT` | `gpt-4.1-mini` | A small, cheap chat model | Small tier for the decision router and the trap mode; Attempts tab extractor | Must support JSON-schema structured outputs |
 | `ROUTER_DEPLOYMENT` | `model-router` | `model-router`, version `2025-11-18` | Tab 2, Foundry model router mode | Configure routing mode and a model subset (5.3). Never name any deployment `auto` |
-| `DECISION_DEPLOYMENT` | `decision-1.1` | `Microsoft-Decision-1.1`, version `1`, format `Microsoft` | Tab 2 decision router; Retry tab reviewer | Called through the decision API, not chat completions |
+| `DECISION_DEPLOYMENT` | `decision-1.1` | `Microsoft-Decision-1.1`, version `1`, format `Microsoft` | Tab 2 decision router; Attempts tab reviewer | Called through the decision API, not chat completions |
 | `EMBEDDING_DEPLOYMENT` | `text-embedding-3-small` | An embeddings model | Tab 3, naive similarity mode | Only used by the trap mode |
 
 Find exact model names and versions available to your resource, then create deployments:
@@ -235,7 +235,7 @@ token-economics-live/
 | `DEFAULT_REQUEST_COUNT` / `MIN_REQUEST_COUNT` / `MAX_REQUEST_COUNT` | No | `5` / `5` / `10` | Count selector for tabs 1–3 |
 | `DECISION_CONFIDENCE_MIN` | No | `0.70` | Below this, the decision router escalates to the frontier tier |
 | `NAIVE_SIMILARITY_THRESHOLD` | No | `0.80` | Tab 3 trap mode; calibrate in the dry run (section 19) |
-| `SAFETY_CEILING` / `DOC_TOKEN_BUDGET` | No | `6` / `8000` | Tab 4; the candidate hard limit is two retries |
+| `SAFETY_CEILING` / `DOC_TOKEN_BUDGET` | No | `6` / `8000` | Tab 4; the candidate hard limit is three total attempts |
 | `TIGHT_KILL_SWITCH_USD` | No | empty | Tab 4 "Tight kill switch" budget per document; set in the dry run; mode hidden while empty |
 | `DEMO_ACCESS_CODE` | Yes in Azure | (secret you choose) | Required header `X-Demo-Code` on every endpoint that spends money |
 | `MAX_SPEND_PER_HOUR_USD` | No | `2.00` | Spend guard across all runs (safety default; adjust) |
@@ -287,7 +287,7 @@ cached_share_% = Σ C / Σ P × 100                                        (per 
 
 - `cache_write_additive` defaults to `false` (the cache-write rate replaces the ordinary input rate for written tokens). Confirm the billing note on the Azure OpenAI pricing page during price verification and flip the switch if writes are billed on top of input.
 - Use `decimal.Decimal` for money. Display per-request costs with 5 decimals (`$0.00110`), totals with 4 decimals, percentages with 1 decimal. Never round before summing.
-- Grader calls cost nothing (the graders are deterministic). The Retry tab's reviewer call is part of the lane cost.
+- Grader calls cost nothing (the graders are deterministic). The Attempts tab's reviewer call is part of the lane cost.
 
 ### 8.3 Worked examples (unit-test fixtures)
 
@@ -413,24 +413,24 @@ Common to every tab: a title, a one-line subtitle, a mode switch, a count select
 - **Right panel:** cached entries with display key, question, answer and hit count.
 - **KPIs:** Model calls (control → candidate) · Cost savings (%) · Accuracy (candidate x/N; control x/N underneath) · Average latency (control → candidate).
 
-### 11.4 Tab 4 — Retry limits and kill switch
+### 11.4 Tab 4 — Attempts & kill switch
 
-- **Subtitle:** "Keep retries that fix real errors; stop loops that never change."
+- **Subtitle:** "Give fixable errors another attempt without letting failures loop."
 - **Workload:** an invoice intake agent processes the documents in `invoices.json` (Appendix B.5). **Roles per attempt:** Extractor (small model, structured JSON), Tool (a **simulated** currency converter, faulty by design for USD and EUR, labelled "simulated" on screen), Validator (deterministic code), Reviewer (Microsoft-Decision-1.1 `noul` question, only after validation passes; if `DECISION_DEPLOYMENT` is empty, the small model answers yes or no). A document is **accepted** when validation passes and the reviewer's probability is ≥ 0.7.
 - **Validator errors** (codes): `MISSING_FIELD:<name>`, `GSTIN_FORMAT`, `LINE_MISMATCH:<index>` (|qty × unit_price − amount| > 1), `SUBTOTAL_MISMATCH` (|Σ line amounts − subtotal| > 1), `TOTAL_MISMATCH` (|subtotal + Σ taxes − total| > 1), `FX_RATE_UNAVAILABLE:<currency>`.
 - **Evidence key:** SHA-256 of the canonical JSON of the extraction's structured fields (vendor, GSTIN, invoice number, date, currency, line items, subtotal, taxes, total; **not** free-text notes) plus the sorted error codes.
-- **Control (all modes):** retry failures until `SAFETY_CEILING` attempts or an authorized presenter stops future baseline retries. Let the active attempt finish; later invoices get one initial try. Keep the candidate running and exclude the stopped batch from the Scoreboard and Replay.
-- **Mode A, Two-retry guardrail:** one initial attempt followed by at most two retries. Record repeated evidence even when the fault persists. At the retry or document token limit, **hand off** with the output and errors.
-- **Mode B, No retries (limit = 0):** hand off on the first failure (shows that over-tight limits lose recoverable documents).
+- **Control (all modes):** allow up to `SAFETY_CEILING` attempts unless an authorized presenter selects **Stop extra baseline attempts**. Let the active attempt finish; later invoices get one attempt. Keep the candidate running and exclude the stopped batch from the Scoreboard and Replay.
+- **Mode A, Three-attempt guardrail:** allow up to three attempts per invoice. Record repeated evidence even when the fault persists. At the attempt or document token limit, **hand off** with the output and errors.
+- **Mode B, Single attempt:** hand off on the first failure (shows that over-tight limits lose recoverable documents).
 - **Mode C, Tight kill switch:** also stop on repeated evidence or the per-document spend cap `TIGHT_KILL_SWITCH_USD`; hidden while that variable is empty.
 - **Count selector:** 3–6 documents (default 3: invoices 1–3).
-- **Presenter:** stream attempt and check results before the lane receipt, and label the candidate's initial attempt separately from retries. A candidate handoff shows the stop reason, unresolved checks, any unapproved extraction, and the input a person needs to supply. Show it in the receipt and Inspect for both runs and replays; it does not resume the invoice. Preserve model-call count and cost in the receipt.
+- **Presenter:** stream attempt and check results before the lane receipt. Number attempts from 1 in both lanes. A candidate handoff shows the stop reason, unresolved checks, any unapproved extraction, and the input a person needs to supply. Show it in the receipt and Inspect for both runs and replays; it does not resume the invoice. Preserve model-call count, cost, and the attempt counts from older recordings.
 - **KPIs:** Role LLM calls (control → candidate) · Cost per accepted (% change) · Wasted token share (control → candidate) · Accepted documents (control → candidate, of N). **Wasted tokens** = tokens spent on attempts whose evidence key equals the previous attempt's key in the same document.
 
 ### 11.5 Scoreboard
 
 - A table with the latest completed run of each lever and mode: lever · mode · N · control cost · candidate cost · savings % · accepted (control, candidate) · cost per accepted (control, candidate) · change % · average latency · time (IST) · Live or Replay badge.
-- **Power-user month** card: pick a run; inputs "requests per power user per month" (default 1,000, labelled "your assumption") and "seat price, USD per month" (default 25, labelled "from the opening story, illustrative"). Output: projected monthly AI cost for control and candidate = cost per accepted × requests, and each as a percentage of the seat price. Label the card **"Projection from one live run, not a forecast."**
+- Switching to Self-Drive Mode from the Demo overview opens the Scoreboard. Its **Power-user month** card selects **Prompt caching · Policies first** when available, retaining the actual source label. Inputs: "requests per power user per month" (default 2,000, labelled "your assumption") and "seat price, USD per month" (default 25, labelled "illustrative"). Output: projected monthly AI cost for control and candidate = cost per accepted × requests, and each as a percentage of the seat price. Label the card **"Projection from one live run, not a forecast."**
 
 ---
 
@@ -470,6 +470,7 @@ are excluded.
 | `POST /api/cache/clear` | `X-Demo-Code` | Clears the tab 3 cache |
 | `POST /api/cache/ask` | `X-Demo-Code` | Body `{question, mode}`; returns hit or miss, key, answer, cost (not graded) |
 | `GET /api/scoreboard` | none | Latest run per lever and mode |
+| `GET /api/demo` | none | Demo benchmarks, bounded history, and combined workload/recording availability |
 
 ### 13.2 Event stream
 
@@ -493,12 +494,13 @@ Each item in `calls[]`: `kind (chat|router|decision|embedding|tool|validator), d
 - A non-retryable error marks that lane result `status: error`, excludes it from totals (KPIs show "incomplete"), and the run continues.
 - On completion, save the run (all events with relative timestamps) to `REPLAY_DIR/<lever>-<mode>.json` and update the scoreboard file.
 - **Replay** re-emits the saved events with their original spacing (a 2× speed toggle is allowed) and badges every screen "REPLAY · recorded <time IST>". It makes no Azure calls.
+- The Demo-only `combined` / `all_levers` run uses the full configured support batch size plus six invoices. It has the same access, single-run, and spend checks as the experiments. Its summary checks acceptance separately for support and invoices, and divides total model cost by all accepted outcomes. It and its Replay do not update Scoreboard.
 
 ---
 
 ## 14. Front end
 
-**Layout** (projector-friendly at 1366×768 and 1920×1080): a header with "Token Economics · Live" on the left, tabs in the centre (Prompt caching · Model routing · Response caching · Retry & kill switch · Scoreboard), and on the right **{ } How to implement**, **Dark**, **A+**, and the status pill (green "Foundry live", amber "Replay", grey "Fake data", red "Offline: <reason>"). Banners for unverified or missing prices sit under the header. Footer: "Keep a change only if cost per accepted outcome falls and quality holds."
+**Layout** (projector-friendly at 1366×768 and 1920×1080): a header with "Token Economics · Live" on the left, tabs in the centre (Prompt caching · Model routing · Response caching · Attempts & kill switch · Scoreboard), and on the right **{ } How to implement**, **Dark**, **A+**, and the status pill (green "Foundry live", amber "Replay", grey "Fake data", red "Offline: <reason>"). Banners for unverified or missing prices sit under the header. Footer: "Keep a change only if cost per accepted outcome falls and quality holds."
 
 **Look:** light grey page, white cards with subtle borders; dark mode inverts. Savings in green, misses and wrong cache hits in red, the active tab and primary button in purple. Token colours: uncached input blue, cache write purple, cached read green, output orange, each also named in a legend (never colour alone). System font stack (Segoe UI on Windows); body at least 16 px, KPI values at least 28 px. All assets local.
 
@@ -509,6 +511,13 @@ Each item in `calls[]`: `kind (chat|router|decision|embedding|tool|validator), d
 **Keyboard:** `1`–`5` switch tabs, `R` run, `P` replay, `H` how-to, `D` dark, `+` larger text, `Esc` close.
 
 **Access code:** the first time a protected action is used, prompt for the code and keep it in `sessionStorage`.
+
+**Demo Mode:** The opening view leads with per-lever cost and latency,
+labels a best outcome only when comparable unit cost fell and quality held,
+and keeps each lever's history and details expandable. Seat economics and the
+combined comparison are also expandable. **Self-Drive Mode** retains the full
+experiment setup, receipts, guidance, and Scoreboard for the same selections.
+See [the presenter walkthrough](docs/operator-guide.md#present-and-recover).
 
 ---
 
@@ -580,7 +589,7 @@ Skeletons for `azure.yaml`, Bicep and the workflow: Appendix F.
 | 0:30–1:45 | Prompt caching → Run | Layout bar; request 1 writes, 2+ read; the four cards | "Same content, same tokens. Only the order changed." |
 | 1:45–3:15 | Model routing → ask the room → Run Foundry model router → switch to Decision router → Run | Routed model, routing fee, a trap escalated to frontier, any miss | "Route routine work to a small model. Keep hard cases on the frontier." |
 | 3:15–4:30 | Response caching → Run fact-guarded → switch to Naive similarity → Run | Model calls skipped; the red wrong-answer badge | "A hit saves the whole call, but only with exact keys." |
-| 4:30–5:15 | Retry & kill switch → Run 3 | Runaway invoice: ceiling in control, hand-off in candidate | "Retry only on new evidence. The exit is a hand-off." |
+| 4:30–5:15 | Attempts & kill switch → Run 3 | Runaway invoice: ceiling in control, handoff after Attempt 3 in candidate | "Another attempt can fix an extraction error. Missing data needs a handoff." |
 | 5:15–6:00 | Scoreboard → power-user month | Cost per accepted per lever; projection vs the $25 seat | "Same seat, smaller bill per power user. This is a projection from one run." |
 
 **Rules on stage:** say only numbers that are on the screen; savings vary run to run; prices are list prices from the reviewed file. **If anything fails:** press Replay (badged), then use the deck's backup slides.

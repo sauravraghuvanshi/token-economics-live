@@ -1,4 +1,4 @@
-import { byId as $, comparison, el, latency, num, pair, pct, usd } from "./format.js";
+import { attemptStopLabel, byId as $, comparison, el, latency, num, pair, pct, usd } from "./format.js";
 
 const asNum = value => value == null ? "—" : num(value);
 const graded = (lane, count) => lane?.done ? `${lane.accepted}/${count}` : "—";
@@ -103,8 +103,8 @@ function measured(lever, mode, run) {
       const handed = select(changed, d => d.outcome === "handoff");
       const stop = mode === "tight" ? "kill switch" : mode === "no_retries" ? "no retries" : "retry limit";
       const stopped = select(handed, d => d.stop === stop);
-      return `Recovered after a retry: ${pair(recovered(run.results.filter(row => row.lane === "control")), recovered(changed))}. `
-        + `With the lever: ${plural(handed.length, "handoff")}; ${stopped.length} stopped by ${stop === "retry limit" ? "the retry limit" : stop === "no retries" ? "the zero-retry rule" : "the spend cap"}${examples(stopped)}.`;
+      return `Recovered after multiple attempts: ${pair(recovered(run.results.filter(row => row.lane === "control")), recovered(changed))}. `
+        + `With the lever: ${plural(handed.length, "handoff")}; ${stopped.length} stopped by the ${attemptStopLabel(stop)}${examples(stopped)}.`;
     }
     default: return "";
   }
@@ -124,8 +124,8 @@ function take(run) {
   }
   if (d.baseline_stop_requested) {
     const message = d.baseline_stopped ? "Costs include attempts that already ran."
-      : "No further retry was pending when the run ended.";
-    return [d.baseline_stopped ? "Baseline retries stopped" : "Baseline stop requested",
+      : "No further attempt was pending when the run ended.";
+    return [d.baseline_stopped ? "Extra baseline attempts stopped" : "Baseline stop requested",
       `${message} This batch does not produce a savings verdict.`, "warn"];
   }
   if (d.prompt_cache_activity) {

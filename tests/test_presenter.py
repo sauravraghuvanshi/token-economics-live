@@ -1,0 +1,71 @@
+from app.dataset import WORKLOAD_VERSION
+from app.presenter import lever_benchmark, representative
+from app.recordings import Recordings
+from app.settings import Settings
+
+
+def measurement(number, change="-20", *, reads=None, source="live", **summary):
+    return {
+        "run_id": f"run-{number}", "lever": "prompt_caching", "mode": "default", "count": 10,
+        "workload_version": WORKLOAD_VERSION, "first_input_reads": [False, True] if reads is None else reads,
+        "prices_verified": True, "source": source, "results_source": source, "earlier_policy": False,
+        "summary": {"complete": True, "signal": {"quality_holds": True, "keep": float(change) < 0}, "baseline_stop_requested": False,
+                    "prompt_cache_activity": False, "cpa_change_pct": change, **summary},
+    }
+
+
+def test_representative_uses_an_observed_median_run_and_does_not_mix_cache_states():
+    newest, cold, middle, old = (measurement(4, "-49"), measurement(3, "-90", reads=[False, False]),
+                                  measurement(2, "-27"), measurement(1, "-13"))
+    selected = representative([newest, cold, middle, old])
+    assert selected["result"] == middle and selected["samples"] == 3
+    assert selected["median_change_pct"] == "-27"
+
+    miss = measurement(0, "-60", signal={"quality_holds": False})
+    assert representative([newest, middle, miss])["result"] is None
+    unpriced = {**middle, "prices_verified": False}
+    assert representative([newest, unpriced])["result"] is None
+
+
+def test_best_strategy_uses_matched_unit_cost_and_does_not_promote_quality_loss():
+    def invoice(number, mode, change, **summary):
+        return {**measurement(number, change, **summary), "lever": "retry_killswitch", "mode": mode, "count": 6}
+
+    guardrails = invoice(5, "guardrails", "-22")
+    tight = invoice(3, "tight", "-30")
+    miss = invoice(4, "no_retries", "-75", signal={"quality_holds": False, "keep": False})
+    cold = {**invoice(2, "tight", "-80"), "first_input_reads": [False, False]}
+    selected = lever_benchmark("retry_killswitch", "guardrails", 6, [guardrails, miss, tight, cold], [])
+    assert selected["best"] and selected["mode"] == "tight" and selected["result"] == tight
+    assert selected["samples"] == 1
+
+
+def test_tied_strategies_and_saved_runs_are_current_outcomes_not_best():
+    first = measurement(2, "-10")
+    second = {**measurement(1, "-10"), "mode": "other"}
+    smaller = {**measurement(3, "-90"), "count": 5}
+    tied = lever_benchmark("prompt_caching", "default", 10, [smaller, first, second], [])
+    assert not tied["best"] and tied["result"] == first and tied["reason"] == "Two strategies tied."
+    saved = {**smaller, "source": "replay"}
+    previous = lever_benchmark("prompt_caching", "default", 10, [], [saved])
+    assert not previous["best"] and previous["result"] == saved and previous["count"] == 5
+
+
+def test_routing_baselines_are_not_ranked_against_each_other():
+    guided = {**measurement(2, "-8"), "lever": "model_routing", "mode": "foundry_router"}
+    shared = {**measurement(1, "-80"), "lever": "model_routing", "mode": "decision_router"}
+    selected = lever_benchmark("model_routing", "foundry_router", 10, [guided, shared], [])
+    assert selected["best"] and selected["result"] == guided
+
+
+def test_history_preserves_prior_completed_runs_and_deduplicates(tmp_path):
+    store = Recordings(Settings(data_dir=tmp_path))
+    fake = measurement(1, source="fake")
+    other_size = {**measurement(2), "count": 5}
+    store.add_demo_run(fake)
+    store.add_demo_run(other_size)
+    for i in range(3, 10):
+        store.add_demo_run(measurement(i))
+    store.add_demo_run(measurement(9))
+    assert store.demo_history() == [*(measurement(i) for i in range(9, 2, -1)), other_size, fake]
+    assert store.scoreboard() == []

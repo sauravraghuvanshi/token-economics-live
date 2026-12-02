@@ -49,7 +49,7 @@ async def classify(calls: CallSession, cfg: Settings, text: str) -> tuple[bool, 
 
 
 async def route(calls: CallSession, cfg: Settings, policies: str, text: str, timestamp: str,
-                ticket: str) -> tuple[Reply, dict[str, Any]]:
+                ticket: str, *, cache_key: str | None = None) -> tuple[Reply, dict[str, Any]]:
     lane, mode = calls.context.lane, calls.context.mode
     detail: dict[str, Any] = {"tier": "frontier"}
     deployment, kind = cfg.frontier_deployment, "chat"
@@ -74,7 +74,9 @@ async def route(calls: CallSession, cfg: Settings, policies: str, text: str, tim
     }} if router_mode else None
     reply = await answer(calls, cfg, policies, text, timestamp, ticket, deployment=deployment,
                          kind=kind, policies_first=not fresh_input, cache_prompt=not fresh_input,
-                         explicit_supported=fresh_input and lane == "control", additional=controls)
+                         explicit_supported=(fresh_input and lane == "control")
+                         or (cache_key is not None and deployment == cfg.frontier_deployment),
+                         additional=controls, cache_key=cache_key)
     detail["answer_model"] = reply.model
     if router_mode:
         family = MODEL_VERSION_SUFFIX.sub("", reply.model.lower())

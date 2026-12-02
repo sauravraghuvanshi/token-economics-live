@@ -1,0 +1,126 @@
+"""Comparable measurements for Demo Mode, separate from the Scoreboard."""
+
+import hashlib
+import json
+from decimal import Decimal
+from statistics import median
+from typing import Any
+
+from .dataset import COMBINED_LEVER, COMBINED_MODE, WORKLOAD_VERSION
+from .pricing import PriceBook
+from .recordings import Recordings
+from .settings import MAX_DOCUMENT_RETRIES, Settings
+
+BENCHMARK_MODES = {
+    "prompt_caching": "default",
+    "model_routing": "foundry_router",
+    "response_cache": "fact_guarded",
+    "retry_killswitch": "guardrails",
+}
+
+
+def benchmark_key(cfg: Settings, prices: PriceBook) -> str:
+    basis = {
+        "version": WORKLOAD_VERSION, "deployments": cfg.deployments, "prices": prices.model_dump(mode="json"),
+        "prompt_cache_mode": cfg.prompt_cache_mode, "prompt_cache_key": cfg.prompt_cache_key,
+        "decision_min": cfg.decision_confidence_min, "ceiling": cfg.safety_ceiling,
+        "attempt_cap": MAX_DOCUMENT_RETRIES + 1, "token_budget": cfg.doc_token_budget,
+        "tight_cap": str(cfg.tight_kill_switch_usd), "similarity_min": cfg.naive_similarity_threshold,
+    }
+    return hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
+
+
+def first_input_reads(results: list[dict[str, Any]]) -> list[bool]:
+    return [
+        next((bool(call["usage"]["cached"]) for row in results if row["lane"] == lane for call in row["calls"]
+              if call["kind"] in {"chat", "router"} and call.get("usage")), False)
+        for lane in ("control", "candidate")
+    ]
+
+
+def saved_result(recording: dict[str, Any]) -> dict[str, Any]:
+    started = recording["events"][0]["data"]
+    attempts = (item["data"]["limit"] for item in recording["events"]
+                if item["event"] == "attempt_started" and item["data"]["lane"] == "candidate")
+    return {
+        "run_id": started["run_id"], "lever": recording["lever"], "mode": recording["mode"],
+        "count": recording["count"], "summary": recording["summary"],
+        "source": "replay", "results_source": recording["source"], "started_at": recording["started_at"],
+        "prices_verified": started.get("prices_verified") is True,
+        "earlier_policy": max(attempts, default=0) > MAX_DOCUMENT_RETRIES + 1,
+    }
+
+
+def representative(samples: list[dict[str, Any]]) -> dict[str, Any]:
+    if not samples:
+        return {"result": None, "samples": 0, "reason": "No comparable full-size result yet."}
+    first = samples[0]
+    matched = [row for row in samples if row.get("first_input_reads") == first.get("first_input_reads")][:5]
+    checks = [
+        (lambda r: not r["summary"]["complete"], "Some calls or prices were missing."),
+        (lambda r: r["summary"]["baseline_stop_requested"], "The baseline was stopped in this batch."),
+        (lambda r: r["summary"]["prompt_cache_activity"], "Unexpected input-cache activity prevents comparison."),
+        (lambda r: r["summary"]["signal"]["quality_holds"] is False, "Quality did not hold in every matched run."),
+        (lambda r: r["summary"]["cpa_change_pct"] is None or (r["results_source"] == "live" and not r["prices_verified"]),
+         "No verified unit-cost comparison for this batch."),
+    ]
+    for invalid, reason in checks:
+        if any(invalid(row) for row in matched):
+            return {"result": None, "samples": len(matched), "reason": reason}
+    changes = [Decimal(row["summary"]["cpa_change_pct"]) for row in matched]
+    middle = median(changes)
+    index = min(range(len(matched)), key=lambda i: abs(changes[i] - middle))
+    return {"result": matched[index], "samples": len(matched), "reason": None,
+            "median_change_pct": str(middle)}
+
+
+def lever_benchmark(lever: str, mode: str, count: int, current: list[dict[str, Any]],
+                    archived: list[dict[str, Any]]) -> dict[str, Any]:
+    matches = [r for r in current if r["lever"] == lever and not r["earlier_policy"]]
+    primary = {"lever": lever, "mode": mode, "count": count, "best": False}
+    if not matches:
+        saved = next((r for r in archived if (r["lever"], r["mode"]) == (lever, mode)
+                      and not r["earlier_policy"]), None)
+        selected = representative([saved] if saved else [])
+        return {**primary, **selected, **({"count": saved["count"], "result": saved} if saved else {})}
+    anchor = next((r for r in matches if r["count"] == count), matches[0])
+    primary["count"] = anchor["count"]
+    # Foundry routing uses fresh inputs; its baseline cannot rank against shared-prefix routing modes.
+    matching = [r for r in matches if r["count"] == anchor["count"]
+                and r.get("first_input_reads") == anchor.get("first_input_reads")
+                and (lever != "model_routing" or (r["mode"] == "foundry_router") == (anchor["mode"] == "foundry_router"))]
+    strategies = {option: representative([r for r in matching if r["mode"] == option])
+                  for option in dict.fromkeys(r["mode"] for r in matching)}
+    winners = sorted((Decimal(sample["median_change_pct"]), option) for option, sample in strategies.items()
+                     if sample["result"] and sample["result"]["summary"]["signal"]["keep"] is True
+                     and Decimal(sample["median_change_pct"]) < 0)
+    if winners and (len(winners) == 1 or winners[0][0] < winners[1][0]):
+        best_mode = winners[0][1]
+        return {**primary, **strategies[best_mode], "mode": best_mode, "best": True}
+    return {**primary, **strategies[anchor["mode"]], "mode": anchor["mode"], "result": anchor,
+            "reason": "Two strategies tied." if winners else strategies[anchor["mode"]]["reason"]}
+
+
+def evidence(recordings: Recordings, tabs: dict[str, dict[str, Any]], signature: str,
+             combined_count: int) -> dict[str, Any]:
+    cfg = recordings.cfg
+    own_source = "fake" if cfg.source == "fake" else "live"
+    history = recordings.demo_history()
+    current = [r for r in history if r["benchmark"] == signature and r["source"] == own_source]
+    modes = {**{key: tuple(tab["modes"]) for key, tab in tabs.items()}, COMBINED_LEVER: (COMBINED_MODE,)}
+    archived = [saved_result(recording) for lever, options in modes.items() for mode in options
+                if (recording := recordings.read(lever, mode))]
+    tracked = {r["run_id"] for r in history}
+    history.extend(r for r in archived if r["run_id"] not in tracked)
+    if cfg.replay_only:
+        history = [{**r, "source": "replay"} for r in history if r["results_source"] == "live"]
+        current = [{**r, "source": "replay"} for r in current]
+
+    benchmarks = [lever_benchmark(lever, mode, 6 if lever == "retry_killswitch" else cfg.max_request_count,
+                                  current, archived) for lever, mode in BENCHMARK_MODES.items()]
+    history.sort(key=lambda r: r["started_at"], reverse=True)
+    latest = next((r for r in [*current, *archived] if r["lever"] == COMBINED_LEVER
+                   and r["count"] == combined_count and not r["earlier_policy"]), None)
+    recorded = any(r["lever"] == COMBINED_LEVER and r["count"] == combined_count for r in archived)
+    return {"benchmarks": benchmarks, "history": history, "combined_result": latest,
+            "combined_recording_available": recorded}

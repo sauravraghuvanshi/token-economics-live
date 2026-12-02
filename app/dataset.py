@@ -15,6 +15,8 @@ POLICY_IDS = ("BILL-1", "BILL-2", "BILL-3", "SEAT-1", "SEAT-2", "DATA-1", "DATA-
 DECISIONS = ("inform", "approve", "partial", "refuse", "escalate")
 SUPPORT_LEVERS = ("prompt_caching", "model_routing", "response_cache")
 WORKLOAD_VERSION = "english-foundry-v6.4"
+COMBINED_LEVER = "combined"
+COMBINED_MODE = "all_levers"
 
 
 class Expectations(BaseModel):

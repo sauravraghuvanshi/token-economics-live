@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-view="demo">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,6 +7,7 @@
   <title>Token Economics · Live</title>
   <link rel="icon" href="/static/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/demo.css">
   <script type="module" src="/static/app.js"></script>
 </head>
 <body>
@@ -18,6 +19,10 @@
         <span>Token Economics <b>Live</b></span>
       </a>
       <div class="header-actions">
+        <div class="view-switch" role="group" aria-label="Viewing mode">
+          <button id="demo-mode" type="button" aria-pressed="true" disabled>Demo Mode</button>
+          <button id="self-drive-mode" type="button" aria-pressed="false" disabled>Self-Drive Mode</button>
+        </div>
         <button id="howto-btn" type="button" disabled><span class="braces" aria-hidden="true">{ }</span> How to implement</button>
         <button id="dark" type="button" aria-pressed="false" title="Dark mode (D)">Dark</button>
         <button id="large" type="button" aria-pressed="false" aria-label="Larger text" title="Larger text (+)">A+</button>
@@ -30,9 +35,9 @@
   <main id="workbench" class="frame" tabindex="-1">
     <section class="intro">
       <div>
-        <p class="eyebrow" id="eyebrow">Experiment 01 / 04 · Contoso CloudDesk</p>
-        <h1 id="title">Prompt caching</h1>
-        <p class="subtitle" id="subtitle">The same support questions, model and policies in both lanes.</p>
+        <p class="eyebrow" id="eyebrow">Demo Mode · Contoso CloudDesk</p>
+        <h1 id="title">Lever outcomes</h1>
+        <p class="subtitle" id="subtitle">Keep a lever only if unit cost falls and quality holds.</p>
       </div>
       <aside class="criterion" aria-label="How we compare runs">
         <div class="criterion-top"><span class="eyebrow">The decision metric</span><span class="criterion-mark" aria-hidden="true"></span></div>
@@ -57,20 +62,27 @@
           </div>
         </form>
       </div>
+      <div id="demo-experiment" hidden></div>
       <section id="retry-monitor" class="retry-monitor" aria-labelledby="retry-monitor-title" hidden>
         <div class="monitor-heading">
           <div>
-            <h2 id="retry-monitor-title">Retry monitor</h2>
+            <h2 id="retry-monitor-title">Attempt monitor</h2>
             <p id="stop-note" class="muted" role="status"></p>
           </div>
-          <button id="stop-baseline" class="stop-button" type="button" aria-describedby="stop-note" hidden>Stop baseline retries</button>
+          <button id="stop-baseline" class="stop-button" type="button" aria-describedby="stop-note" hidden>Stop extra baseline attempts</button>
         </div>
         <dl class="monitor-lanes" aria-live="polite">
           <div><dt>Without the lever</dt><dd id="retry-control"></dd></div>
           <div><dt>With the lever</dt><dd id="retry-candidate"></dd></div>
         </dl>
       </section>
-      <section class="ledger" aria-labelledby="ledger-title">
+      <details id="demo-details" class="demo-disclosure" hidden>
+        <summary>Details</summary>
+        <div id="demo-detail-content">
+          <button id="demo-howto-btn" type="button">How to implement</button>
+        </div>
+      </details>
+      <section id="ledger" class="ledger" aria-labelledby="ledger-title">
         <div class="section-head">
           <div class="section-title"><h2 id="ledger-title">Run ledger</h2><span id="evidence-source" class="pill" hidden></span><span id="foundry-portal" class="portal"></span></div>
           <p>Without the lever <span aria-hidden="true">→</span><span class="sr-only"> compared with </span> <strong>With the lever</strong></p>
@@ -96,6 +108,80 @@
       </div>
     </section>
     <section id="scoreboard" aria-label="Scoreboard" hidden></section>
+    <details id="experiment-history" class="demo-disclosure" hidden>
+      <summary>View History</summary>
+      <div id="experiment-history-content"></div>
+    </details>
+    <section id="demo-overview" aria-label="Demo overview" hidden>
+      <p id="demo-status" class="demo-note" role="status"></p>
+      <section class="demo-chapter" aria-labelledby="demo-levers-title">
+        <h2 id="demo-levers-title" class="demo-compared">Without the lever &rarr; <strong>With the lever</strong></h2>
+        <div id="demo-cards" class="demo-cards"></div>
+      </section>
+      <details class="demo-disclosure">
+        <summary>How outcomes are selected</summary>
+        <div>
+          <p><strong>Best Outcome</strong> means the lowest median change in cost per accepted outcome among
+            comparable strategies that held quality. We show a real measurement nearest that median. Latency is
+            reported, not used to break ties.</p>
+          <p>Comparisons use the same workload size, source, settings, and initial cache-read state. Fresh-input
+            routing and shared-prefix routing are not ranked together. A saved recording or a run that did not
+            qualify is shown as a current outcome, not a best outcome.</p>
+          <p>Prompt caches expire under the provider's policy. Changing the model or deployment can start a separate
+            cache. A reused response must still pass the same checks.</p>
+        </div>
+      </details>
+      <details class="demo-disclosure">
+        <summary>Seat economics</summary>
+        <div class="demo-opening">
+          <div id="demo-projection"></div>
+          <aside class="demo-story" aria-label="Illustrative opening example">
+            <p class="eyebrow">Illustrative, not measured</p>
+            <dl><div><dt>Seat price</dt><dd>$25</dd></div><div><dt>AI cost</dt><dd>$200</dd></div></dl>
+          </aside>
+        </div>
+      </details>
+      <details id="demo-finale" class="demo-disclosure">
+        <summary>Combined comparison</summary>
+        <div>
+          <div class="demo-finale-head">
+            <div>
+              <p class="eyebrow">The full comparison</p>
+              <h2 id="demo-combined-title">All applicable levers</h2>
+              <p>Reuse matching answers. Route the rest. Stop invoice loops.</p>
+            </div>
+            <div class="demo-actions">
+              <button id="demo-run" class="primary" type="button" disabled>Run combined comparison</button>
+              <button id="demo-replay" type="button" disabled>Replay combined comparison</button>
+            </div>
+          </div>
+          <p id="demo-workload" class="demo-note"></p>
+          <p id="demo-progress" class="demo-note" role="status"></p>
+          <div id="demo-combined-result"></div>
+          <details class="demo-disclosure">
+            <summary>What runs in each lane</summary>
+            <div class="demo-setup">
+              <p><strong>Without the levers.</strong> The frontier agent answers every support ticket with a changing prompt
+                prefix. Invoice extraction can continue to the baseline safety ceiling.</p>
+              <p><strong>With the levers.</strong> A matching answer skips classification and generation. On a miss, Decision
+                selects a model tier and the agent gets the policies first. Unresolved invoices stop after at most three
+                attempts and go to human review.</p>
+            </div>
+          </details>
+          <details id="demo-evidence" class="demo-disclosure" hidden>
+            <summary>Combined run receipts</summary>
+            <div>
+              <p class="demo-compared">Without the levers &rarr; <strong>With the levers</strong></p>
+              <div id="demo-receipts" class="requests"></div>
+            </div>
+          </details>
+          <details id="demo-combined-history" class="demo-disclosure">
+            <summary>View combined history</summary>
+            <div id="demo-combined-history-content"></div>
+          </details>
+        </div>
+      </details>
+    </section>
   </main>
   <footer class="footer"><div class="frame">
     <p><span class="eyebrow">Decision rule</span> <strong>Keep a change only if cost per accepted outcome falls and quality holds.</strong></p>

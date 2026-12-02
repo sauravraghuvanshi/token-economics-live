@@ -3,6 +3,7 @@
 from decimal import Decimal
 from typing import Any
 
+from .dataset import COMBINED_LEVER
 from .pricing import percentage, usd
 from .usage import Usage
 
@@ -52,6 +53,7 @@ def kpis(results: list[dict[str, Any]], *, lever: str, mode: str, baseline_stop_
     complete = control["complete"] and candidate["complete"]
     baseline_stopped = any(row["lever_detail"].get("manual_stop") for row in results)
     prompt_cache_activity = False
+    cohorts: dict[str, dict[str, dict[str, Any]]] = {}
     if lever == "response_cache":
         prompt_cache_activity = any(lane["tokens"][key] for lane in (control, candidate)
                                     for key in ("cached", "cache_write"))
@@ -59,9 +61,20 @@ def kpis(results: list[dict[str, Any]], *, lever: str, mode: str, baseline_stop_
         # The candidate pays all reported router writes; only reuse or a baseline write invalidates the run.
         prompt_cache_activity = bool(control["tokens"]["cached"] or control["tokens"]["cache_write"]
                                      or candidate["tokens"]["cached"])
+    elif lever == COMBINED_LEVER:
+        for cohort in ("support", "invoices"):
+            group = cohorts[cohort] = {}
+            for lane in ("control", "candidate"):
+                rows = [r for r in results if r["cohort"] == cohort and r["lane"] == lane]
+                group[lane] = lane_kpis(rows)
+                if cohort == "invoices":
+                    group[lane]["handoffs"] = sum(row["lever_detail"].get("outcome") == "handoff" for row in rows)
+        tokens = cohorts["support"]["control"]["tokens"]
+        prompt_cache_activity = bool(tokens["cached"] or tokens["cache_write"])
     savings, change, quality = None, None, None
     if not baseline_stop_requested and not prompt_cache_activity and control["done"] == candidate["done"] > 0:
-        quality = candidate["accepted"] >= control["accepted"]
+        quality = (all(group["candidate"]["accepted"] >= group["control"]["accepted"]
+                       for group in cohorts.values()) if cohorts else candidate["accepted"] >= control["accepted"])
         if complete:
             a, b = D(control["cost_usd"]), D(candidate["cost_usd"])
             savings = percentage(a - b, a)
@@ -73,4 +86,5 @@ def kpis(results: list[dict[str, Any]], *, lever: str, mode: str, baseline_stop_
         "complete": complete, "baseline_stopped": baseline_stopped, "baseline_stop_requested": baseline_stop_requested,
         "prompt_cache_activity": prompt_cache_activity,
         "signal": {"quality_holds": quality, "keep": quality and D(change) < 0 if change is not None else None},
+        **({"cohorts": cohorts} if cohorts else {}),
     }

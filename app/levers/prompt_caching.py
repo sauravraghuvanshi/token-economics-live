@@ -10,12 +10,12 @@ async def answer(
     calls: CallSession, settings: Settings, policies: str, question: str, timestamp: str, ticket: str,
     *, deployment: str | None = None, kind: str = "chat", policies_first: bool = True,
     explicit_supported: bool = True, cache_prompt: bool = True,
-    additional: dict[str, Any] | None = None,
+    additional: dict[str, Any] | None = None, cache_key: str | None = None,
 ) -> Reply:
     explicit = explicit_supported and settings.prompt_cache_mode == "explicit"
     messages, extra = support_prompt(
         policies, question, timestamp, ticket, policies_first=policies_first and (cache_prompt or explicit),
-        explicit=explicit and cache_prompt, key=settings.prompt_cache_key,
+        explicit=explicit and cache_prompt, key=cache_key or settings.prompt_cache_key,
     )
     if not cache_prompt and explicit:
         # An explicit policy without a breakpoint disables implicit reads and writes.

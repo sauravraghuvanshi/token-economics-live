@@ -12,11 +12,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .agents import catalog, lane_keys
-from .dataset import WORKLOAD_VERSION, load_dataset
+from .dataset import COMBINED_LEVER, COMBINED_MODE, WORKLOAD_VERSION, Invoice, load_dataset
 from .fake import FIXTURES, FakeClient
 from .foundry import CallContext, LiveClient, ModelClient, ModelError
 from .grading import parse_answer
 from .guards import SpendLimit, authorized, check_access
+from .presenter import evidence
 from .pricing import PriceBook, usd
 from .runs import TABS, Demo, Run, now
 from .settings import MAX_DOCUMENT_RETRIES, ROOT, Settings
@@ -40,6 +41,12 @@ class AskCache(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     mode: Literal["fact_guarded", "naive"]
     question: str = Field(min_length=1, max_length=500)
+
+
+def valid_mode(lever: str, mode: str) -> bool:
+    if lever == COMBINED_LEVER:
+        return mode == COMBINED_MODE
+    return lever in TABS and mode in TABS[lever]["modes"]
 
 
 def create_app(config: Settings | None = None, client: ModelClient | None = None) -> FastAPI:
@@ -192,8 +199,14 @@ def create_app(config: Settings | None = None, client: ModelClient | None = None
     async def start(request: Request, body: StartRun, code: AccessHeader = None) -> dict[str, str]:
         demo = demo_for(request)
         paid(demo, code)
-        if body.lever not in TABS or body.mode not in TABS[body.lever]["modes"]:
+        if not valid_mode(body.lever, body.mode):
             raise HTTPException(422, "Unknown lever or mode.")
+        if body.lever == COMBINED_LEVER:
+            if not demo.settings.decision_deployment:
+                raise HTTPException(422, "Configure a Decision deployment to run the combined comparison.")
+            if body.count != len(demo.workload(COMBINED_LEVER)):
+                raise HTTPException(422, "Run the full combined workload.")
+            return {"run_id": demo.start(body.lever, body.mode, body.count).id}
         if body.mode == "tight" and demo.settings.tight_kill_switch_usd is None:
             raise HTTPException(422, "The tight budget is not configured.")
         lowest, highest = ((3, 6) if body.lever == "retry_killswitch" else
@@ -235,18 +248,20 @@ def create_app(config: Settings | None = None, client: ModelClient | None = None
     async def replay(request: Request, lever: str, mode: str, speed: int = 1) -> dict[str, str]:
         demo = demo_for(request)
         idle(demo)
-        if lever not in TABS or mode not in TABS[lever]["modes"] or speed not in (1, 2):
+        if not valid_mode(lever, mode) or speed not in (1, 2):
             raise HTTPException(422, "Unknown recording or unsupported playback speed.")
         stored = demo.recordings.read(lever, mode)
         if stored is None:
             raise HTTPException(404, "No successful run has been recorded for this mode.")
+        if lever == COMBINED_LEVER and stored["count"] != len(demo.workload(lever)):
+            raise HTTPException(409, "The combined recording used a different workload size.")
         return {"run_id": demo.start_replay(stored, speed).id}
 
     @api.get("/api/replays/{lever}/{mode}/recording")
     async def download_recording(request: Request, lever: str, mode: str, code: AccessHeader = None) -> dict[str, Any]:
         demo = demo_for(request)
         check_access(demo.settings, code)
-        if lever not in TABS or mode not in TABS[lever]["modes"]:
+        if not valid_mode(lever, mode):
             raise HTTPException(422, "Unknown lever or mode.")
         stored = demo.recordings.read(lever, mode)
         if not stored:
@@ -285,6 +300,27 @@ def create_app(config: Settings | None = None, client: ModelClient | None = None
     @api.get("/api/scoreboard")
     async def scoreboard(request: Request) -> dict[str, Any]:
         return {"runs": demo_for(request).recordings.scoreboard()}
+
+    @api.get("/api/demo")
+    async def presenter(request: Request) -> dict[str, Any]:
+        demo = demo_for(request)
+        workload: list[dict[str, str | None]] = [
+            {"id": row.id, "text": row.title, "category": row.kind} if isinstance(row, Invoice)
+            else {"id": row.id, "text": row.text, "category": row.category, "expected_tier": row.tier}
+            for row in demo.workload(COMBINED_LEVER)
+        ]
+        try:
+            results = evidence(demo.recordings, TABS, demo.benchmark, len(workload))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            LOG.error("Demo evidence could not be loaded (%s).", type(error).__name__)
+            raise HTTPException(503, "Demo evidence could not be loaded.") from None
+        recorded = results.pop("combined_recording_available")
+        return {**results, "combined": {
+            "lever": COMBINED_LEVER, "mode": COMBINED_MODE, "requests": workload,
+            "support_count": demo.settings.max_request_count,
+            "decision_configured": bool(demo.settings.decision_deployment),
+            "recording_available": recorded,
+        }}
 
     @api.get("/", include_in_schema=False)
     async def index():

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .dataset import COMBINED_LEVER
 from .foundry import CallContext, Reply
 from .settings import ROOT, Settings
 
@@ -17,6 +18,8 @@ class FakeClient:
         self.answers: dict[str, Any] = json.loads((fixtures / "answers.json").read_text(encoding="utf-8"))
         self.samples: dict[str, Any] = json.loads((fixtures / "usage.json").read_text(encoding="utf-8"))
         self.invoices: dict[str, Any] = json.loads((fixtures / "invoices.json").read_text(encoding="utf-8"))
+        self.combined_cache_key: str | None = None
+        self.warm_deployments: set[str] = set()
 
     async def invoke(self, kind: str, deployment: str, body: dict[str, Any], ctx: CallContext) -> Reply:
         await asyncio.sleep(0.011 if ctx.lane == "control" else 0.007)
@@ -55,7 +58,14 @@ class FakeClient:
         if small and request in {"mr-03", "mr-05", "mr-07", "mr-09"}:
             answer = {"answer": "Please contact support.", "policy_ids": [], "decision": "escalate"}
         cache_key = body.get("extra_body", {}).get("prompt_cache_key")
-        if cache_key and ctx.index > 0:
+        warm = ctx.index > 0
+        if cache_key and ctx.lever == COMBINED_LEVER:
+            if cache_key != self.combined_cache_key:
+                self.combined_cache_key = cache_key
+                self.warm_deployments.clear()
+            warm = deployment in self.warm_deployments
+            self.warm_deployments.add(deployment)
+        if cache_key and warm:
             sample = "small_read" if small else "read"
         elif cache_key and not small and "prompt_cache_options" in body["extra_body"]:
             sample = "write"

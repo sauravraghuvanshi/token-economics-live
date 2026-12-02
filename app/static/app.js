@@ -1,19 +1,24 @@
 import { experiments, laneLabels, orchestrationNote, pages, responsesExample, supportAgentNote } from "./components/briefs.js";
+import { renderCombined, renderDemoBoard, renderDemoExperiment, renderDemoHistory } from "./components/demo.js";
 import { metrics, readout } from "./components/evidence.js";
-import { byId as $, el, ist, json, pill, sourceText, usd } from "./components/format.js";
-import { agentLine, details, inspect, layout, modeLabel, retryLabel, rows, scoreboard } from "./components/render.js";
+import { attemptLabel, attemptStopLabel, byId as $, el, ist, json, pill, sourceText, usd } from "./components/format.js";
+import { agentLine, details, inspect, layout, modeLabel, rows, scoreboard } from "./components/render.js";
 
 const state = {
-  config: null, status: null, active: null, lever: "prompt_caching", tabs: {}, mode: {}, count: {},
+  config: null, status: null, active: null, lever: "scoreboard", tabs: {}, mode: {}, count: {},
   runs: {}, cache: {}, starting: false, cacheWorking: false, boardReplay: false,
-  projection: { volume: "1000", seat: "25", pick: "" },
+  projection: { volume: "2000", seat: "25", pick: "prompt_caching/default" },
+  demoView: false, demoData: null, combinedRun: null,
+  demoProjection: { volume: "2000", seat: "25", pick: "prompt_caching/default" },
 };
 const tab = () => state.config?.tabs[state.lever];
 const currentKey = () => `${state.lever}/${state.mode[state.lever]}`;
 const current = () => state.runs[currentKey()] || {};
 const viewSource = () => current().source || state.status?.mode || state.config?.mode;
-const replayView = () => state.active?.source === "replay" || current().source === "replay" || state.boardReplay;
 const busy = () => Boolean(state.active || state.starting || state.cacheWorking);
+const demoBoard = () => state.demoView && state.lever === "scoreboard";
+const replayView = () => state.active?.source === "replay" || current().source === "replay" || state.boardReplay
+  || (demoBoard() && state.combinedRun?.source === "replay");
 const readStored = (storage, key) => {
   try { return window[storage].getItem(key); } catch { return null; }
 };
@@ -123,8 +128,8 @@ function statusUI() {
     const cap = state.config.retry_attempts.candidate;
     const earlier = [...run.attempts.values()].some(a => a.lane === "candidate" && a.limit > cap)
       || run.results.some(row => row.lane === "candidate" && row.lever_detail.attempts?.length > cap);
-    if (earlier) messages.push(["Earlier retry policy",
-      `This replay used a higher retry cap. New runs allow one initial attempt and up to ${cap - 1} retries with the lever.`, "warn"]);
+    if (earlier) messages.push(["Earlier attempt policy",
+      `This replay used a higher attempt limit. New runs allow up to ${cap} attempts per invoice with the lever.`, "warn"]);
   }
   const banners = $("banners");
   const text = JSON.stringify(messages);
@@ -138,9 +143,18 @@ function statusUI() {
 }
 
 function buttons() {
+  const playing = busy(), offline = state.config?.mode === "live" && state.status?.foundry !== "ok";
+  const isReplayOnly = state.config?.mode === "replay-only";
+  if (demoBoard()) {
+    const config = state.demoData?.combined;
+    $("demo-run").disabled = playing || isReplayOnly || offline || !config?.decision_configured;
+    $("demo-run").title = isReplayOnly ? "This server only plays recordings." : offline ? "Foundry is unavailable."
+      : config && !config.decision_configured ? "Configure a Decision deployment to run this comparison." : "";
+    $("demo-replay").disabled = playing || !config?.recording_available;
+    $("demo-replay").title = config?.recording_available ? "Play back the saved comparison without model calls."
+      : "No combined recording is available for this workload.";
+  }
   if (!tab()) return;
-  const playing = busy(), offline = state.config.mode === "live" && state.status?.foundry !== "ok";
-  const isReplayOnly = state.config.mode === "replay-only";
   $("count").disabled = playing || isReplayOnly;
   $("mode").disabled = playing;
   $("run").disabled = playing || isReplayOnly || offline;
@@ -284,10 +298,17 @@ function renderRun() {
   source.hidden = !run.source;
   source.className = `pill ${run.source || ""}`;
   source.textContent = run.source === "replay" ? `Viewing ${sourceText(run.source, run.recording_source)}` : sourceText(run.source);
-  metrics(state.lever, run.kpis, count);
-  readout(state.lever, state.mode[state.lever], run);
-  rows(tab(), state.lever, count, run, (row, lane, question) => inspect(row, lane, question,
-    state.config.prefix_layout?.prefix || 0, run.source, shownSource(run)));
+  if (state.demoView) {
+    const benchmark = state.demoData?.benchmarks.find(item => item.lever === state.lever);
+    renderDemoExperiment(run, count, state.lever, state.mode[state.lever], state.config.tabs, benchmark);
+  }
+  if (!state.demoView || $("demo-details").open) {
+    metrics(state.lever, run.kpis, count);
+    readout(state.lever, state.mode[state.lever], run);
+    rows(tab(), state.lever, count, run, (row, lane, question) => inspect(row, lane, question,
+      state.config.prefix_layout?.prefix || 0, run.source, shownSource(run)));
+    cachePanel(run);
+  }
   const progress = run.results ? `${run.results.length}/${2 * count} lane results`
     + ` · ${run.error ? "stopped" : run.done ? "complete" : run.reconnecting ? "reconnecting" : "streaming"}`
     : "";
@@ -297,7 +318,6 @@ function renderRun() {
   meter.max = 2 * count;
   meter.value = run.results?.length || 0;
   retryMonitor(run);
-  cachePanel(run);
   buttons();
   statusUI();
 }
@@ -312,23 +332,23 @@ function retryMonitor(run) {
   stop.hidden = !liveRun;
   stop.setAttribute("aria-disabled", String(Boolean(run.stopping || run.baseline_stop_requested || finishedBaseline)));
   const label = run.baseline_stop_requested ? "Stop requested" : run.stopping ? "Sending stop…"
-    : finishedBaseline ? "Baseline finished" : "Stop baseline retries";
+    : finishedBaseline ? "Baseline finished" : "Stop extra baseline attempts";
   if (stop.textContent !== label) stop.textContent = label;
   const note = run.baseline_stop_requested && run.done
     ? "This run did not replace the Scoreboard or the last recording."
     : run.baseline_stop_requested
-      ? "The current attempt can finish. Later baseline invoices get one try, and the lever lane keeps running."
+      ? "The current attempt can finish. Later baseline invoices get one attempt, and the lever lane keeps running."
       : run.source === "replay" ? "Playing recorded attempts."
         : finishedBaseline ? "The baseline has finished. The lever lane is still running."
-          : "Stop new retries in the baseline without interrupting the lever lane.";
+          : "Stop further attempts on failed baseline invoices without interrupting the lever lane.";
   if ($("stop-note").textContent !== note) $("stop-note").textContent = note;
   for (const lane of Object.keys(laneLabels)) {
     const node = $(`retry-${lane}`), attempt = run.lastAttempts?.[lane];
     let text = "Waiting for the first invoice.";
     if (attempt) {
       const { request_id, number, limit, errors, repeated } = attempt;
-      const label = retryLabel(number, limit);
-      const outcome = attempt.stop || (errors == null ? "running"
+      const label = attemptLabel(number, limit);
+      const outcome = attemptStopLabel(attempt.stop) || (errors == null ? "running"
         : errors.length ? repeated ? "same error" : "checks failed" : "checks passed");
       node.className = errors?.length ? "warn" : errors ? "pass" : "";
       text = `${request_id.toUpperCase()} · ${label} · ${outcome}`;
@@ -368,35 +388,128 @@ async function refreshBoard() {
   root.setAttribute("aria-busy", "true");
   try {
     const data = await api("/api/scoreboard");
-    if (sequence === boardSequence && state.lever === "scoreboard") {
+    if (sequence === boardSequence && state.lever === "scoreboard" && !state.demoView) {
       scoreboard(root, data.runs, state.config.tabs, state.projection);
     }
   } catch (error) {
-    if (sequence === boardSequence && state.lever === "scoreboard") {
+    if (sequence === boardSequence && state.lever === "scoreboard" && !state.demoView) {
       root.replaceChildren(el("p", `The Scoreboard could not load. ${error.message}`, "empty-note"));
     }
   } finally { if (sequence === boardSequence) root.removeAttribute("aria-busy"); }
 }
 
-function selectTab(key) {
+function drawCombined() {
+  const run = state.combinedRun, data = state.demoData, evidence = $("demo-evidence");
+  renderCombined(run, data?.combined_result, data?.combined);
+  evidence.hidden = !run?.results.length;
+  if (!evidence.hidden && evidence.open && data) {
+    const receipts = $("demo-receipts");
+    rows(data.combined, data.combined.lever, run.runCount, run, (row, lane, question) =>
+      inspect(row, lane, question, state.config.prefix_layout?.prefix || 0, run.source, shownSource(run), receipts),
+    receipts);
+  }
+}
+
+function openDemoExperiment(lever, mode, count) {
+  state.mode[lever] = mode;
+  const saved = state.runs[`${lever}/${mode}`];
+  state.count[lever] = saved?.runCount ?? count;
+  selectTab(lever);
+  $("workbench").focus();
+}
+
+function drawHistory(root, lever) {
+  renderDemoHistory($(root), state.demoData?.history, state.config.tabs, lever);
+}
+
+let demoSequence = 0;
+async function refreshDemo() {
+  const sequence = ++demoSequence;
+  $("demo-overview").setAttribute("aria-busy", "true");
+  if (!state.demoData && demoBoard()) {
+    renderDemoBoard(null, state.config.tabs, state.demoProjection, openDemoExperiment);
+    $("demo-status").textContent = "Loading comparison evidence…";
+  }
+  try {
+    const data = await api("/api/demo");
+    if (sequence !== demoSequence) return;
+    state.demoData = data;
+    $("demo-status").textContent = "";
+    if (demoBoard()) {
+      renderDemoBoard(data, state.config.tabs, state.demoProjection, openDemoExperiment);
+      drawCombined();
+      if ($("demo-combined-history").open) drawHistory("demo-combined-history-content", data.combined.lever);
+    } else if (tab()) {
+      if ($("experiment-history").open) drawHistory("experiment-history-content", state.lever);
+      if (state.demoView) renderRun();
+    }
+  } catch (error) {
+    if (sequence === demoSequence) {
+      const message = `Demo evidence could not load. ${error.message}`;
+      $("demo-status").textContent = message;
+      if (tab() && $("experiment-history").open) {
+        $("experiment-history-content").replaceChildren(el("p", message, "warn"));
+      }
+    }
+  } finally {
+    if (sequence === demoSequence) $("demo-overview").removeAttribute("aria-busy");
+    buttons();
+  }
+}
+
+function selectView(demo) {
+  if (!state.config || state.demoView === demo) return;
+  state.demoView = demo;
+  $("demo-mode").setAttribute("aria-pressed", String(demo));
+  $("self-drive-mode").setAttribute("aria-pressed", String(!demo));
+  const name = demo ? "Demo overview" : "Scoreboard";
+  state.tabs.scoreboard.textContent = name;
+  state.tabs.scoreboard.setAttribute("aria-label", name);
+  if (demo) {
+    document.documentElement.dataset.view = "demo";
+    $("demo-detail-content").append($("brief"), $("ledger"), $("receipt-area"));
+  } else {
+    delete document.documentElement.dataset.view;
+    $("run-form").before($("brief"));
+    $("bench").append($("ledger"), $("receipt-area"));
+  }
+  selectTab(state.lever, state.boardReplay);
+  if (demo && tab()) refreshDemo();
+}
+
+function selectTab(key, boardReplay = key === "scoreboard" && replayView()) {
   const isBoard = key === "scoreboard";
-  state.boardReplay = isBoard && replayView();
+  state.boardReplay = boardReplay;
   state.lever = key;
   for (const [lever, button] of Object.entries(state.tabs)) {
     if (lever === key) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   }
   $("bench").hidden = isBoard;
-  $("scoreboard").hidden = !isBoard;
-  $("title").textContent = isBoard ? "Scoreboard" : tab().title;
-  $("subtitle").textContent = pages[key].intro;
+  $("scoreboard").hidden = !isBoard || state.demoView;
+  $("demo-overview").hidden = !demoBoard();
+  $("demo-experiment").hidden = isBoard || !state.demoView;
+  $("demo-details").hidden = isBoard || !state.demoView;
+  $("demo-details").open = false;
+  $("experiment-history").hidden = isBoard;
+  $("experiment-history").open = false;
+  $("title").textContent = isBoard ? state.demoView ? "Lever outcomes" : "Scoreboard" : tab().title;
+  $("subtitle").textContent = demoBoard() ? "Keep a lever only if unit cost falls and quality holds."
+    : state.demoView ? pages[key].question : pages[key].intro;
   const index = String(Object.keys(state.tabs).indexOf(key) + 1).padStart(2, "0");
-  $("eyebrow").textContent = isBoard ? "Run history · Contoso CloudDesk" : `Experiment ${index} / 04 · Contoso CloudDesk`;
+  $("eyebrow").textContent = demoBoard() ? "Demo Mode · Contoso CloudDesk"
+    : isBoard ? "Run history · Contoso CloudDesk" : `Experiment ${index} / 04 · Contoso CloudDesk`;
   $("howto-btn").disabled = isBoard;
   if (isBoard) {
     statusUI();
-    if (!$("scoreboard").hasChildNodes()) $("scoreboard").append(el("p", "Loading the latest runs…", "empty-note"));
-    refreshBoard();
+    if (demoBoard()) {
+      drawCombined();
+      buttons();
+      refreshDemo();
+    } else {
+      if (!$("scoreboard").hasChildNodes()) $("scoreboard").append(el("p", "Loading the latest runs…", "empty-note"));
+      refreshBoard();
+    }
     return;
   }
   setOptions($("mode"), Object.entries(tab().modes).map(([m, label]) => [m, modeLabel(m, label)]), state.mode[key]);
@@ -412,15 +525,15 @@ function selectTab(key) {
   renderRun();
 }
 
-function connect(id, key, run, lever, mode) {
+function connect(id, key, run, lever, mode, combined) {
   const events = new EventSource(`/api/runs/${encodeURIComponent(id)}/events`);
-  const isShown = () => key === currentKey();
+  const isShown = () => combined ? demoBoard() : key === currentKey();
   let renderFrame = 0, recovering = false;
   const update = () => {
     if (!isShown() || renderFrame) return;
     renderFrame = requestAnimationFrame(() => {
       renderFrame = 0;
-      if (isShown()) renderRun();
+      if (isShown()) (combined ? drawCombined : renderRun)();
     });
   };
   const on = (name, callback) => events.addEventListener(name, event => {
@@ -435,7 +548,10 @@ function connect(id, key, run, lever, mode) {
     run.done = true;
     buttons();
     if (isShown() && document.activeElement === $("stop-baseline")) $("run").focus({ preventScroll: true });
-    if (state.lever === "scoreboard") refreshBoard();
+    if (state.lever === "scoreboard" && !demoBoard()) refreshBoard();
+    if (demoBoard() || (run.source !== "replay" && tab() && (state.demoView || $("experiment-history").open))) {
+      refreshDemo();
+    }
     if (run.source !== "replay") checkStatus();
     update();
   }
@@ -466,8 +582,13 @@ function connect(id, key, run, lever, mode) {
   on("run_completed", data => {
     run.kpis = data.summary;
     run.baseline_stop_requested = data.summary.baseline_stop_requested;
-    const saved = state.config.tabs[lever].recordings;
-    if (data.saved_replay && !saved.includes(mode)) saved.push(mode);
+    if (data.saved_replay) {
+      if (combined) state.demoData.combined.recording_available = true;
+      else {
+        const saved = state.config.tabs[lever].recordings;
+        if (!saved.includes(mode)) saved.push(mode);
+      }
+    }
     finish();
   });
   on("run_error", data => {
@@ -502,9 +623,12 @@ function connect(id, key, run, lever, mode) {
   };
 }
 
-async function start(replay = false) {
-  if (busy() || !tab() || (replay ? $("replay") : $("run")).disabled) return;
-  const lever = state.lever, mode = state.mode[lever], count = state.count[lever], key = currentKey();
+async function start(replay = false, combined = false) {
+  const config = combined && demoBoard() ? state.demoData?.combined : null;
+  const control = $(combined ? replay ? "demo-replay" : "demo-run" : replay ? "replay" : "run");
+  if (busy() || (combined ? !config : !tab()) || control.disabled) return;
+  const lever = config?.lever || state.lever, mode = config?.mode || state.mode[lever];
+  const count = config?.requests.length || state.count[lever], key = currentKey();
   state.starting = true;
   buttons();
   cachePanel(current());
@@ -515,10 +639,12 @@ async function start(replay = false) {
     const run = { id: result.run_id, source: replay ? "replay" : state.config.mode, results: [],
       requests: new Map(), attempts: new Map(), lastAttempts: {}, runCount: count, done: false };
     state.active = run;
-    state.runs[key] = run;
+    if (combined) state.combinedRun = run;
+    else state.runs[key] = run;
     if (lever === "response_cache" && !replay) delete state.cache[mode];
-    connect(result.run_id, key, run, lever, mode);
-    if (currentKey() === key) {
+    connect(result.run_id, key, run, lever, mode, combined);
+    if (combined && demoBoard()) drawCombined();
+    else if (!combined && currentKey() === key) {
       brief();
       renderRun();
     }
@@ -604,6 +730,23 @@ function toggle(key, button, on) {
 $("dark").onclick = () => toggle("theme", "dark", "dark");
 $("large").onclick = () => toggle("large", "large", "true");
 $("howto-btn").onclick = howto;
+$("demo-howto-btn").onclick = howto;
+$("demo-mode").onclick = () => selectView(true);
+$("self-drive-mode").onclick = () => selectView(false);
+$("demo-details").addEventListener("toggle", () => { if ($("demo-details").open) renderRun(); });
+$("experiment-history").addEventListener("toggle", () => {
+  if (!$("experiment-history").open || !tab()) return;
+  drawHistory("experiment-history-content", state.lever);
+  refreshDemo();
+});
+$("demo-combined-history").addEventListener("toggle", () => {
+  if ($("demo-combined-history").open && state.demoData) {
+    drawHistory("demo-combined-history-content", state.demoData.combined.lever);
+  }
+});
+$("demo-run").onclick = () => start(false, true);
+$("demo-replay").onclick = () => start(true, true);
+$("demo-evidence").addEventListener("toggle", () => { if ($("demo-evidence").open) drawCombined(); });
 $("mode").onchange = e => { state.mode[state.lever] = e.target.value; brief(); renderRun(); };
 $("count").onchange = e => {
   state.count[state.lever] = Number(e.target.value);
@@ -619,8 +762,8 @@ document.addEventListener("keydown", event => {
       || ["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName) || event.target.isContentEditable) return;
   const key = event.key.toLowerCase(), target = Object.keys(state.tabs)[Number(key) - 1];
   if (target) { event.preventDefault(); selectTab(target); }
-  if (key === "r") start();
-  if (key === "p") start(true);
+  if (key === "r" && (!demoBoard() || $("demo-finale").open)) start(false, demoBoard());
+  if (key === "p" && (!demoBoard() || $("demo-finale").open)) start(true, demoBoard());
   if (key === "h") howto();
   if (key === "d") $("dark").click();
   if (key === "+") $("large").click();
@@ -649,7 +792,9 @@ try {
       state.count[key] = data.default;
     }
   }
-  selectTab("prompt_caching");
+  selectView(true);
+  $("demo-mode").disabled = false;
+  $("self-drive-mode").disabled = false;
   setInterval(checkStatus, 5000);
 } catch (error) {
   $("startup-error").textContent = `The lab could not load. ${error.message} Reload to try again.`;

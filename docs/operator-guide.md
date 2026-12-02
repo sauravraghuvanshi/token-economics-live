@@ -81,8 +81,8 @@ Find the [named Prompt Agents](../README.md#foundry-agents) in your project.
 The server pins each active version and checks the `agent_reference` returned
 by Foundry. The app can recover an omitted subtotal from a single printed
 field only when the line amounts and total
-independently agree. On retry it recalculates derived amounts only if a second
-extraction confirms the printed inputs. The validator and Decision reviewer
+independently agree. On a later attempt it recalculates derived amounts only if
+another extraction confirms the printed inputs. The validator and Decision reviewer
 still have to pass; Inspect shows raw extraction and arithmetic evidence
 separately. Use `scripts.sync_agents` without `--apply` to verify the live
 definitions without editing them. For local Live runs in a nondefault Azure
@@ -121,7 +121,7 @@ site to enable sign-in.
 Open the site in a new browser session and confirm Microsoft prompts for an
 account. After sign-in, confirm the presenter loads, Replay works without the
 demo code, and Run still asks for the code. Without a session, `/` must redirect
-a browser, while `/api/config` and `/api/scoreboard` must not return data. Only
+a browser, while `/api/config`, `/api/scoreboard`, and `/api/demo` must not return data. Only
 `/healthz`, `/readyz`, and `/static/build.json` bypass the gate.
 Use `/.auth/logout` to end the App Service session.
 
@@ -145,9 +145,13 @@ without running paid inference, leave `DEMO_ACCESS_CODE` unset and run:
 .\.venv\Scripts\python.exe -m scripts.browser_test --base-url 'https://app-tokecon-q7yxpkuusfxba.azurewebsites.net' --source live --channel msedge --sign-in
 ```
 
-The check prompts for sign-in, holds the App Service session in memory, plays
-a recording, and checks that **Run** asks for the code. For a paid browser
-check, use the
+The check prompts for sign-in, holds the App Service session in memory, and
+verifies the Demo Mode landing, Self-Drive Scoreboard, and the access-code prompt without
+starting a paid run. With a code, it also runs Prompt caching and the combined
+comparison once, checks Foundry receipts and invoice attempt limits, prints the
+observed cohort results and unit costs, and verifies combined replay.
+
+For a paid browser check, use the
 `demo-access-code` secret in the deployment's vault from an authorized
 account on the private network. On the original Windows account, the local
 encrypted copy is `.azure\tokecon-demo\demo-access-code.dpapi`. Decrypt it only
@@ -273,14 +277,14 @@ without disabling CI.
    hits. Five requests won't show `rc-06`. Confirm **Fact-guarded** preserves
    the plan and refund destination; `rc-09` is an additional English card-refund
    paraphrase, and the two-topic `rc-10` should bypass.
-4. Confirm the candidate stops after one initial attempt and two retries on
-   the runaway invoices in **Two-retry guardrail**. The **Human handoff**
+4. Confirm the candidate stops after **Attempt 3** on the runaway invoices in
+   **Three-attempt guardrail**. The **Human handoff**
    in the candidate receipt and **Inspect** shows what failed, the last
    unapproved extraction, and the input needed. For the USD or EUR fixtures,
    that's a verified exchange rate to INR for the invoice date and its source.
    The handoff does not resume or approve the invoice. Older recordings retain
    their original attempt counts and are marked when they used a higher cap.
-   Press **Stop baseline retries** in a separate run and check that the other
+   Press **Stop extra baseline attempts** in a separate run and check that the other
    lane still finishes.
    Set `TIGHT_KILL_SWITCH_USD` using the
    measured spend so that tight mode stops early and hands off. First attempts
@@ -293,8 +297,8 @@ without disabling CI.
    the 90-second target, at least two actual model families in the guided mode,
    both Decision tiers, zero input-cache reads in guided routing, no baseline writes,
    zero input-cache reads or writes in response caching,
-   lower response-cache spend, and the fault-labelled FX retry chain.
-   Naive reuse, no retries and tight budgets should lose expected outcomes;
+   lower response-cache spend, and the fault-labelled FX attempt chain.
+   Naive reuse, **Single attempt** and tight budgets should lose expected outcomes;
    never treat those intentional misses as a broken demo. Report Small-only
    quality as measured, not as a guaranteed drop.
 
@@ -344,6 +348,38 @@ customEvents
 
 ## Present and recover
 
+**Demo Mode** opens on four lever cards. Show the cost and latency before and
+after, then open a lever to run or replay it. **Details** exposes the setup,
+checks, implementation guide, and receipts. **Self-Drive Mode** opens that
+detail for the same experiment and restores the original Scoreboard.
+
+- Use comparable runs to establish **Best Outcome**. The headline uses the
+  full batch when available and matches configuration, prices, source, and
+  initial cache reads. Fresh-input and shared-prefix routing are not compared.
+  The best qualifying strategy has the lowest median unit-cost change across
+  its latest five matched runs, and the card shows the real run nearest that
+  median. Ties and non-qualifying comparisons show a current measurement, not a
+  winner. Saved recordings are labelled Replay; older four-attempt runs appear
+  only in history. Each lever's **View History** keeps completed measurements
+  in `DATA_DIR/demo-history.json`; replay does not add a measurement.
+- **Seat economics** contains the monthly projection and the illustrative
+  $25 seat / $200 AI-cost example. Estimated model usage is not a forecast or
+  a total seat margin.
+- Open **Combined comparison** and select **Run combined comparison** (requires Decision). At the default
+  maximum, both lanes process ten support tickets and six invoices. The
+  optimized lane checks a run-local fact cache before routing; misses use a
+  stable policy prefix on the chosen deployment. Cache reuse depends on
+  provider-reported usage, expiry and the selected deployment. Invoices stop
+  after at most three attempts in the optimized lane. Check both cohort pass
+  counts, latency and unresolved handoffs.
+- Open **Combined run receipts** for the calls and handoff inputs. Live uses
+  provider usage priced at configured rates, not an Azure invoice. The input
+  data and FX outage are synthetic. Fake uses fixtures; Replay streams saved
+  evidence without model calls. Neither combined runs nor combined replays
+  replace a Scoreboard row.
+
+For the original experiment walkthrough:
+
 - **Day before:** finish the dry run, export and review all nine genuine Live
   recordings, then commit them under [`replays/`](../replays/). Save a screenshot of the Live
   Scoreboard for the backup slide. Fake results are never a substitute for Live.
@@ -354,9 +390,9 @@ customEvents
   traps) and three invoices.
 - **On stage:** show token buckets in Prompt caching; routed models and the
   Decision escalation in Model routing; exact hits and wrong hits in Response
-  caching; the safety ceiling versus handoff in Retry. Close with the Scoreboard
-  and power-user month, labelled a projection from one run. Report the numbers
-  actually on-screen.
+  caching; the baseline ceiling versus handoff in **Attempts & kill switch**.
+  Close with the Scoreboard and power-user month, labelled a projection from
+  one run. Report the numbers actually on-screen.
 - **If Foundry goes offline:** use **Replay last run**. If the venue network
   goes down, [play the included Live recordings offline](../README.md#replay-a-live-recording-offline).
   Check this on the presenting laptop before the event.
@@ -381,14 +417,14 @@ distinct agent names, versions and lanes.
 | Fact-guarded cache | 10/10 → 10/10 | 5/5 | 33.94–41.00 s | 23.8–31.8% |
 | Naive similarity | 10/10 → 8/10 | 5/5 | 33.45–39.11 s | 16.4–36.6% |
 | New evidence + guardrails | 4/6 → 4/6 | 5/5 | 58.74–92.73 s | 43.4–45.4% |
-| No retries | 4/6 → 2/6 | 5/5 | 53.38–66.06 s | 38.5–40.2% |
+| Single attempt | 4/6 → 2/6 | 5/5 | 53.38–66.06 s | 38.5–40.2% |
 | Tight kill switch | 4/6 → 2/6 | 5/5 | 53.19–71.09 s | 36.6–39.2% |
 
 The Foundry router selected GPT-4.1-mini in these batches; the Decision
 router used both tiers. Fact-guarded caching skipped four answer generations
 per batch; naive similarity replayed two wrong answers. Evidence guardrails
 reduced paid calls from 22 to 14 per batch and stopped both simulated FX
-failures on repeated evidence. No retries and Tight intentionally handed off
+failures on repeated evidence. Single attempt and Tight intentionally handed off
 the two recoverable invoices as well. Small-only missed `mr-05` once and was
 cheaper in every batch; do not present a quality penalty as guaranteed.
 
@@ -411,7 +447,7 @@ The per-run evidence is in `.data\presenter-v5-hosted-five-rounds.json`.
 
 Two maximum-size Live runs per mode completed with priced model usage, ordered
 SSE, matching call/row/KPI totals, and no validation errors in the final suite.
-The three retry modes were repeated after giving the Decision reviewer the
+The three invoice modes were repeated after giving the Decision reviewer the
 validator's arithmetic. The 18 verified runs used 462 model calls and cost
 **$0.41648 at the configured list rates**, excluding calibration, hosting,
 monitoring, and the separate browser run.
@@ -425,7 +461,7 @@ monitoring, and the separate browser run.
 | Fact-guarded cache | 23.55s / 25.61s | 10/10 → 10/10, both | Three model calls skipped; `rc-10` bypassed. |
 | Naive similarity | 25.47s / 24.64s | 10/10 → 8/10, both | Wrong hits on `rc-03` and `rc-06` despite lower cost. |
 | New evidence + guardrails | 32.39s / 31.75s | 4/6 → 4/6, both | 22 → 16 paid calls; runaway invoices handed off on repeated evidence. |
-| No retries | 32.01s / 33.06s | 4/6 → 2/6, both | Both recoverable invoices were handed off on the first failure. |
+| Single attempt | 32.01s / 33.06s | 4/6 → 2/6, both | Both recoverable invoices were handed off on the first failure. |
 | Tight kill switch | 31.36s / 38.20s | 4/6 → 2/6, both | Spend guard stopped failed documents after one attempt. |
 
 All ten-request runs took less than 41 seconds (target: 90 seconds). For model
@@ -438,7 +474,7 @@ small-only as a guaranteed quality penalty.
 During calibration, a corrected `inv-05` was rejected by the Decision reviewer.
 Passing the validator's arithmetic to the reviewer let the supported correction
 pass at the unchanged 0.7 threshold. When a runaway invoice alternates between
-different extractions, the retry limit can stop it instead of the repeated-evidence
+different extractions, the attempt limit can stop it instead of the repeated-evidence
 check; both exits hand off to a person.
 
 | Check | Evidence |
@@ -450,6 +486,6 @@ check; both exits hand off to a person.
 | Local regression checks | Ruff, mypy, and JavaScript syntax checks passed; 24 pytest tests passed. All nine Fake modes passed twice at maximum size and in Edge at both projector sizes. The stable prefix measured 1,849 tokens. |
 
 In the repeated **Fake** runs, the fact-guarded cache accepted 10/10 requests
-versus 7/10 for naive similarity. Evidence-based retries accepted 4/6 invoices
-versus 2/6 with no retries. Small-only routing spent less but accepted 6/10
+versus 7/10 for naive similarity. The guardrail accepted 4/6 invoices
+versus 2/6 with **Single attempt**. Small-only routing spent less but accepted 6/10
 versus 10/10 for the control. These are fixture results, not Azure measurements.

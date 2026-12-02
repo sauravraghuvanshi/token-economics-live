@@ -1,6 +1,6 @@
 import { laneLabels } from "./briefs.js";
 import { unitCost } from "./evidence.js";
-import { byId as $, comparison, el, ist, json, latency, num, pct, pill, sourceText, usd } from "./format.js";
+import { attemptLabel, attemptStopLabel, byId as $, comparison, el, ist, json, latency, num, pct, pill, sourceText, usd } from "./format.js";
 
 const svg = (tag, props) => {
   const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -115,30 +115,25 @@ function reasons(row, omit = []) {
     if (reason.startsWith("required: ")) return `Required detail not found: ${reason.slice(10).replace(/^\\b(.*)\\b$/, "$1")}`;
     if (reason.startsWith("forbidden: ")) return reason.replace("forbidden: ", "Included a detail the check disallows: ");
     if (reason.startsWith("unexpected decision: ")) return reason.replace("unexpected decision: ", "Decision didn’t match the expected outcome: ");
-    return invoiceIssue(reason)[0];
+    return attemptStopLabel(invoiceIssue(reason)[0]);
   });
 }
 
-export function retryLabel(number, limit) {
-  if (number === 1) return "Initial attempt";
-  return `Retry ${number - 1}${limit == null ? "" : ` of ${limit - 1}`}`;
-}
-
 const handoffStops = {
-  "retry limit": "The retry limit was reached.",
+  "retry limit": "The attempt limit was reached.",
   "document token budget": "The document token budget was reached.",
-  "kill switch": "The document spend cap stopped further retries.",
+  "kill switch": "The document spend cap stopped further attempts.",
   "no new evidence": "The same evidence returned on consecutive attempts.",
-  "no retries": "This mode does not allow retries.",
+  "no retries": "This mode allows only one attempt.",
 };
 
 function humanHandoff(detail, lane) {
   if (lane !== "candidate" || detail?.outcome !== "handoff" || !detail.attempts?.length) return null;
-  const retries = detail.attempts.length - 1;
-  const tried = retries ? `The initial attempt and ${retries} ${retries === 1 ? "retry" : "retries"}` : "The initial attempt";
+  const count = detail.attempts.length;
+  const tried = `The invoice did not pass after ${count} ${count === 1 ? "attempt" : "attempts"}.`;
   const issues = detail.errors.map(invoiceIssue);
-  const stop = handoffStops[detail.stop] || `Stopped: ${detail.stop}.`;
-  const what = [`${tried} did not pass.`, stop, ...issues.map(([why]) => why)];
+  const stop = handoffStops[detail.stop] || `Stopped: ${attemptStopLabel(detail.stop)}.`;
+  const what = [tried, stop, ...issues.map(([why]) => why)];
   const inputs = [...new Set(issues.map(([, input]) => input))];
   const { output } = detail;
   const draft = output && [output.invoice_number, output.invoice_date,
@@ -195,15 +190,15 @@ function laneCard(row, name, scale, lever, phase, openInspect) {
   const agents = agentLine("Foundry agent", calls.map(call => call.foundry_agent));
   if (agents && !cacheHit) cell.append(agents);
   if (lever === "prompt_caching" && row.status !== "error") cell.append(bar(tokens, scale));
-  if (lever === "retry_killswitch" && d.attempts) {
-    const attempts = d.attempts.map(a => `${name === "candidate" ? retryLabel(a.number) : `Attempt ${a.number}`} ${a.errors.length ? "✕" : "✓"}`);
+  if (d.attempts) {
+    const attempts = d.attempts.map(a => `${attemptLabel(a.number)} ${a.errors.length ? "✕" : "✓"}`);
     if (!handoff) {
-      attempts.push(d.outcome === "accepted" ? "Accepted" : d.stop);
+      attempts.push(d.outcome === "accepted" ? "Accepted" : attemptStopLabel(d.stop));
       if (d.outcome === "handoff") attempts.push("Handoff");
     }
     cell.append(el("p", attempts.join(" → "), "receipt-detail attempt-chain"));
     if (d.attempts.some(a => a.arithmetic_reconciliation)) {
-      cell.append(el("p", "Retry amounts checked against the printed inputs.", "receipt-detail"));
+      cell.append(el("p", "Recalculated amounts checked against the printed inputs.", "receipt-detail"));
     }
     if (d.attempts.some(a => a.subtotal_from_ocr)) {
       cell.append(el("p", "Subtotal verified from the printed invoice.", "receipt-detail"));
@@ -234,11 +229,10 @@ function laneCard(row, name, scale, lever, phase, openInspect) {
 const categories = { routine: "Routine", "multi-policy": "Multi-policy", trap: "Hard case",
   "deep-reasoning": "Deep reasoning", clean: "Clean invoice", recoverable: "Recoverable", runaway: "Runaway case" };
 
-export function rows(config, lever, count, run, openInspect) {
+export function rows(config, lever, count, run, openInspect, root = $("requests")) {
   const results = run.results || [];
   const index = new Map(results.map(row => [`${row.request_id}/${row.lane}`, row]));
   const max = Math.max(1, ...results.map(({ totals: { tokens = {} } }) => (tokens.prompt || 0) + (tokens.completion || 0)));
-  const root = $("requests");
   const focused = document.activeElement?.getAttribute("aria-label");
   root.replaceChildren(...config.requests.slice(0, count).map((request, i) => {
     const card = el("article", null, "request-card");
@@ -258,8 +252,7 @@ export function rows(config, lever, count, run, openInspect) {
     const lanes = el("div", null, "lane-grid");
     for (const name of Object.keys(laneLabels)) {
       const attempt = run.attempts?.get(`${request.id}/${name}`);
-      const label = attempt && (name === "candidate" ? retryLabel(attempt.number, attempt.limit)
-        : `Attempt ${attempt.number} of ${attempt.limit}`);
+      const label = attempt && attemptLabel(attempt.number, attempt.limit);
       const attemptPhase = label && `${label} · ${
         attempt.errors == null ? "running" : attempt.errors.length ? "checks failed" : "checks passed"}`;
       const phase = !run.results ? "Not run yet" : run.done ? "No result received"
@@ -269,11 +262,11 @@ export function rows(config, lever, count, run, openInspect) {
     card.append(header, lanes);
     return card;
   }));
-  if (focused?.startsWith("Inspect ")) focusReceipt(focused);
+  if (focused?.startsWith("Inspect ")) focusReceipt(focused, root);
 }
 
-function focusReceipt(label) {
-  [...$("requests").querySelectorAll("button")].find(node => node.getAttribute("aria-label") === label)
+function focusReceipt(label, root) {
+  [...root.querySelectorAll("button")].find(node => node.getAttribute("aria-label") === label)
     ?.focus({ preventScroll: true });
 }
 
@@ -286,7 +279,7 @@ export function details(title, text) {
 const kinds = { chat: "Generation", router: "Routed generation", decision: "Decision call",
   embedding: "Similarity lookup (embedding)", tool: "Simulated tool", validator: "Validation (local code)" };
 
-export function inspect(row, lane, question, prefixCount, source, sourceLabel) {
+export function inspect(row, lane, question, prefixCount, source, sourceLabel, receipts = $("requests")) {
   const modal = $("inspect");
   const root = $("inspect-body");
   $("inspect-title").textContent = `${row.request_id} · ${laneLabels[lane]}`;
@@ -347,7 +340,7 @@ export function inspect(row, lane, question, prefixCount, source, sourceLabel) {
     }
     if (call.error) article.append(el("p", call.error, "miss"));
     if (call.x_request_id) addID("Service request ID", call.x_request_id);
-    if (call.transport_retries != null) article.append(el("small", `Transport retries: ${call.transport_retries}`, "muted"));
+    if (call.transport_retries != null) article.append(el("small", `Extra transport attempts: ${call.transport_retries}`, "muted"));
     root.append(article);
   }
   if (row.lever_detail?.attempts) root.append(details("Raw attempt evidence", row.lever_detail));
@@ -355,7 +348,7 @@ export function inspect(row, lane, question, prefixCount, source, sourceLabel) {
   if (calls.some(call => call.sent?.prompt_cache_key || call.sent?.extra_body?.prompt_cache_key)) {
     root.append(el("p", "Cache hits may fall when more than about 15 requests per minute share one prefix and key.", "muted"));
   }
-  modal.addEventListener("close", () => focusReceipt(`Inspect ${row.request_id} ${lane}`), { once: true });
+  modal.addEventListener("close", () => focusReceipt(`Inspect ${row.request_id} ${lane}`, receipts), { once: true });
   modal.scrollTop = 0;
   modal.showModal();
 }
@@ -370,18 +363,14 @@ const pairCell = (left, right) => {
   return grid;
 };
 
-function projection(runs, tabs, prefs) {
+export function projection(runs, tabs, prefs, presenter = false) {
   const card = el("section", null, "projection");
   const about = el("div");
   about.append(el("span", "Illustrative seat economics", "eyebrow"), el("h2", "Power-user month"),
-    el("p", "Projection from one live run, not a forecast."),
-    el("p", "Multiply cost per accepted outcome by the number of successful requests you want to deliver."));
+    el("p", presenter ? "Cost per accepted outcome × monthly volume. Not a forecast."
+      : "Projection from one live run, not a forecast."));
+  if (!presenter) about.append(el("p", "Multiply cost per accepted outcome by the number of successful requests you want to deliver."));
   const output = el("div", null, "projection-results");
-  if (!runs.length) {
-    output.append(el("p", "Complete a run or play a recording to estimate monthly cost."));
-    card.append(about, output);
-    return card;
-  }
   const controls = el("div", null, "projection-controls"), pick = el("select"), quantity = el("input"), price = el("input");
   quantity.type = price.type = "number";
   quantity.min = price.min = "0";
@@ -394,7 +383,12 @@ function projection(runs, tabs, prefs) {
     option.value = `${run.lever}/${run.mode}`;
     pick.append(option);
   });
-  if (runs.some(run => `${run.lever}/${run.mode}` === prefs.pick)) pick.value = prefs.pick;
+  if (!runs.length) {
+    pick.append(el("option", "No completed runs"));
+    pick.disabled = true;
+  } else if (runs.some(run => `${run.lever}/${run.mode}` === prefs.pick)) {
+    pick.value = prefs.pick;
+  }
   for (const [title, control] of [["Run", pick], ["Requests per power user per month · your assumption", quantity],
     ["Seat price, USD per month · illustrative", price]]) {
     const label = el("label", title);
@@ -402,8 +396,12 @@ function projection(runs, tabs, prefs) {
     controls.append(label);
   }
   function update() {
-    Object.assign(prefs, { volume: quantity.value, seat: price.value, pick: pick.value });
+    Object.assign(prefs, { volume: quantity.value, seat: price.value });
     const r = runs[pick.selectedIndex], n = quantity.valueAsNumber, seat = price.valueAsNumber;
+    if (!r) {
+      output.replaceChildren(el("p", "Complete a run or play a recording to estimate monthly cost."));
+      return;
+    }
     const render = name => {
       const value = r.summary[name]?.cpa_usd;
       const valid = value != null && r.summary.complete !== false && n >= 0 && Number.isFinite(n);
@@ -418,11 +416,16 @@ function projection(runs, tabs, prefs) {
     const note = r.source === "fake" ? "Synthetic values for illustration only."
       : r.source === "replay" ? "Uses the saved values, not a new measurement." : "Model usage only; excludes hosting and human work.";
     output.replaceChildren(pill(r.source, `Source: ${scoreSource(r)}`), results, el("small", note));
-    if (r.summary.candidate.accepted < r.summary.control.accepted) {
-      output.append(el("small", "Fewer outcomes passed with the lever in this run.", "quality-note miss"));
+    if (r.summary.candidate.accepted < r.summary.control.accepted || (presenter && r.summary.signal?.quality_holds === false)) {
+      output.append(el("small", presenter ? "Quality fell in at least one group."
+        : "Fewer outcomes passed with the lever in this run.", "quality-note miss"));
     }
   }
-  for (const node of [pick, quantity, price]) node.addEventListener("input", update);
+  pick.addEventListener("change", () => {
+    prefs.pick = pick.value;
+    update();
+  });
+  for (const node of [quantity, price]) node.addEventListener("input", update);
   about.append(controls);
   card.append(about, output);
   update();

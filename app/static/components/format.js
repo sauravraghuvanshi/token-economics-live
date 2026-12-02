@@ -9,6 +9,14 @@ export const num = n => Number(n).toLocaleString("en-IN");
 export const usd = (x, places = 4) => x == null ? "—" : `$${Number(x).toFixed(places)}`;
 export const pct = x => x == null ? "—" : `${Number(x).toFixed(1)}%`;
 export const latency = n => n == null ? "—" : n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${n} ms`;
+export const attemptLabel = (number, limit) => `Attempt ${number}${limit == null ? "" : ` of ${limit}`}`;
+const attemptStops = new Map([
+  ["retry limit", "attempt limit"],
+  ["no retries", "single-attempt rule"],
+  ["kill switch", "spend cap"],
+  ["presenter stopped retries", "presenter stopped extra attempts"],
+]);
+export const attemptStopLabel = stop => attemptStops.get(stop) ?? stop;
 const timeFormat = new Intl.DateTimeFormat("en-IN", {
   timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "medium",
 });

@@ -8,10 +8,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.agents import catalog
-from app.dataset import WORKLOAD_VERSION
+from app.dataset import COMBINED_LEVER, COMBINED_MODE, WORKLOAD_VERSION
 from app.fake import FakeClient
 from app.guards import SpendLimit, SpendWindow
+from app.kpis import kpis
 from app.main import create_app
+from app.pricing import usd
 from app.settings import Settings
 from app.status import StatusProbe
 
@@ -163,6 +165,94 @@ def test_two_completed_runs_of_every_mode_and_replay(api, lever, mode):
             assert not candidate[1]["pass"]
 
 
+def test_combined_stream_records_five_matched_runs_and_replays_without_calls(api, monkeypatch):
+    endpoint = f"/api/replays/{COMBINED_LEVER}/{COMBINED_MODE}"
+    headers = {"X-Demo-Code": "fixture-code"}
+    config = api.get("/api/config").json()
+    initial = api.get("/api/demo").json()
+    assert set(config["tabs"]) == {lever for lever, _ in MODES}
+    assert set((row["lever"], row["mode"]) for row in initial["benchmarks"]) == {
+        ("prompt_caching", "default"), ("model_routing", "foundry_router"),
+        ("response_cache", "fact_guarded"), ("retry_killswitch", "guardrails"),
+    }
+    assert initial["combined_result"] is None and not initial["combined"]["recording_available"]
+    assert api.post(endpoint).status_code == 404
+    expected_ids = [*(f"rc-{i:02}" for i in range(1, 10)), "mr-03", *(f"inv-{i:02}" for i in range(1, 7))]
+    assert [row["id"] for row in initial["combined"]["requests"]] == expected_ids
+    body = {"lever": COMBINED_LEVER, "mode": COMBINED_MODE, "count": len(expected_ids)}
+    assert api.post("/api/runs", json=body).status_code == 401
+    assert api.post("/api/runs", json={**body, "count": 15}, headers=headers).status_code == 422
+    get_events(api, start(api, "prompt_caching", "default", 10))
+    board = api.get("/api/scoreboard").json()
+    run_ids = []
+    for _ in range(5):
+        run_ids.append(start(api, COMBINED_LEVER, COMBINED_MODE, len(expected_ids)))
+        assert api.post("/api/runs", json=body, headers=headers).status_code == 409
+        events = get_events(api, run_ids[-1])
+        assert events[-1][0] == "run_completed" and events[-1][1]["saved_replay"]
+        summary = events[-1][1]["summary"]
+        for lane in ("control", "candidate"):
+            results = by_lane(events, lane)
+            assert [r["request_id"] for r in results] == expected_ids
+            assert all(r["status"] == "ok" for r in results)
+            costs = sum(Decimal(c["cost_usd"]) for r in results for c in r["calls"])
+            accepted = sum(r["pass"] for r in results)
+            assert summary[lane]["cost_usd"] == usd(costs)
+            assert summary[lane]["cpa_usd"] == usd(costs / accepted)
+            assert summary["cohorts"]["support"][lane]["accepted"] == 10
+            assert summary["cohorts"]["invoices"][lane]["accepted"] == 4
+        baseline = {r["request_id"]: r for r in by_lane(events, "control")}
+        optimized = {r["request_id"]: r for r in by_lane(events, "candidate")}
+        assert [key for key, row in optimized.items() if not row["calls"]] == ["rc-02", "rc-05", "rc-08", "rc-09"]
+        for key in ("rc-01", "mr-03"):
+            assert [c["kind"] for c in optimized[key]["calls"]] == ["decision", "chat"]
+            assert [c["kind"] for c in baseline[key]["calls"]] == ["chat"]
+        assert optimized["rc-01"]["calls"][1]["response_model"] == "gpt-4.1-mini"
+        assert optimized["mr-03"]["calls"][1]["response_model"] == "gpt-6.1-sol"
+        assert optimized["mr-03"]["totals"]["tokens"]["cached"] == 0
+        assert summary["cohorts"]["support"]["candidate"]["tokens"]["cached"] > 0
+        assert summary["cohorts"]["support"]["control"]["tokens"]["cached"] == 0
+        assert summary["cohorts"]["invoices"]["candidate"]["handoffs"] == 2
+        for key, currency in (("inv-03", "USD"), ("inv-06", "EUR")):
+            row = optimized[key]
+            assert row["lever_detail"]["outcome"] == "handoff" and not row["pass"]
+            assert row["lever_detail"]["errors"] == [f"FX_RATE_UNAVAILABLE:{currency}"]
+            assert [a["number"] for a in row["lever_detail"]["attempts"]] == [1, 2, 3]
+            assert len(baseline[key]["lever_detail"]["attempts"]) == 6
+        assert summary["signal"] == {"quality_holds": True, "keep": True}
+
+    before = api.get("/api/demo").json()
+    assert before["combined_result"]["run_id"] == run_ids[-1]
+    assert before["combined"]["recording_available"]
+    assert [r["run_id"] for r in before["history"] if r["lever"] == COMBINED_LEVER] == run_ids[::-1]
+    assert before["benchmarks"][0]["result"]["source"] == "fake"
+
+    async def forbidden(*args, **kwargs):
+        raise AssertionError("Replay made a model call")
+
+    monkeypatch.setattr(FakeClient, "invoke", forbidden)
+    replay = api.post(f"{endpoint}?speed=2")
+    assert replay.status_code == 202
+    played = get_events(api, replay.json()["run_id"])
+    assert played[0][1]["source"] == "replay" and played[0][1]["recording_source"] == "fake"
+    assert played[-1][1]["summary"] == summary
+    assert [{k: v for k, v in row.items() if k != "run_id"} for row in by_lane(played, "candidate")] == [
+        {k: v for k, v in row.items() if k != "run_id"} for row in by_lane(events, "candidate")
+    ]
+    assert api.get("/api/demo").json() == before
+    assert api.get("/api/scoreboard").json() == board
+
+    changed = [
+        {**row, "pass": row["request_id"] == "inv-03"}
+        if row["lane"] == "candidate" and row["request_id"] in {"rc-01", "inv-03"} else row
+        for lane in ("control", "candidate") for row in by_lane(events, lane)
+    ]
+    result = kpis(changed, lever=COMBINED_LEVER, mode=COMBINED_MODE, baseline_stop_requested=False)
+    assert result["control"]["accepted"] == result["candidate"]["accepted"]
+    assert Decimal(result["cpa_change_pct"]) < 0
+    assert result["signal"] == {"quality_holds": False, "keep": False}
+
+
 def test_access_single_active_resume_and_follow_up(api):
     assert api.get("/healthz").text == "ok"
     assert api.get("/api/status").json()["mode"] == "fake"
@@ -269,6 +359,7 @@ def test_stop_blocks_future_baseline_retries_without_replacing_evidence(tmp_path
     ("model_routing", "foundry_router", "mr-01", "control", "cache_write_tokens", False),
     ("model_routing", "foundry_router", "mr-03", "candidate", "cached_tokens", False),
     ("model_routing", "foundry_router", "mr-03", "candidate", "cache_write_tokens", True),
+    (COMBINED_LEVER, COMBINED_MODE, "rc-01", "control", "cached_tokens", False),
 ])
 def test_input_cache_meters_control_isolated_verdict(tmp_path, lever, mode, request_id, lane, meter, comparable):
     settings = Settings(foundry_mode="fake", data_dir=tmp_path)
@@ -281,7 +372,7 @@ def test_input_cache_meters_control_isolated_verdict(tmp_path, lever, mode, requ
             return reply
 
     with TestClient(create_app(settings, LeakyProvider(settings))) as api:
-        run_id = start(api, lever, mode, 5)
+        run_id = start(api, lever, mode, 16 if lever == COMBINED_LEVER else 5)
         completed = get_events(api, run_id)[-1][1]
         summary = completed["summary"]
         bucket = "cached" if meter == "cached_tokens" else "cache_write"
@@ -289,6 +380,10 @@ def test_input_cache_meters_control_isolated_verdict(tmp_path, lever, mode, requ
         assert summary["complete"] and summary["prompt_cache_activity"] is not comparable
         assert (summary["savings_pct"] is not None) == completed["saved_replay"] == comparable
         assert len(api.get("/api/scoreboard").json()["runs"]) == int(comparable)
+        if lever == COMBINED_LEVER:
+            evidence = api.get("/api/demo").json()
+            assert evidence["combined_result"]["summary"] == summary
+            assert not evidence["combined"]["recording_available"] and summary["cpa_change_pct"] is None
 
 
 def test_rolling_spend_survives_restart(tmp_path):

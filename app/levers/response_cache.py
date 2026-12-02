@@ -5,12 +5,13 @@ import json
 import math
 import re
 import unicodedata
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
 from ..calls import CallSession
 from ..dataset import CachePatterns
-from ..foundry import ModelError
+from ..foundry import ModelError, Reply
 from ..grading import parse_answer
 from ..prompts import stable_prefix
 from ..settings import Settings
@@ -90,15 +91,18 @@ class ResponseCache:
             bucket.clear()
 
     async def lookup(self, calls: CallSession, text: str, timestamp: str,
-                     ticket: str) -> tuple[str, dict[str, Any]]:
-        mode = calls.context.mode
+                     ticket: str, *, generate: Callable[[], Awaitable[tuple[Reply, dict[str, Any]]]] | None = None,
+                     ) -> tuple[str, dict[str, Any]]:
+        mode = "fact_guarded" if generate is not None else calls.context.mode
         bucket = self.entries[mode]
         vector = None
         key, display = None, None
         detail: dict[str, Any] = {"cache_action": "bypass"}
         entry = None
         if mode == "fact_guarded":
-            resolved = build_cache_key(text, self.patterns, self.prefix_hash, self.cfg.frontier_deployment)
+            deployment = (f"decision:{self.cfg.small_deployment}:{self.cfg.frontier_deployment}"
+                          if generate is not None else self.cfg.frontier_deployment)
+            resolved = build_cache_key(text, self.patterns, self.prefix_hash, deployment)
             if resolved:
                 key, display = resolved
                 entry = next((e for e in bucket if e.key == key), None)
@@ -125,7 +129,11 @@ class ResponseCache:
                        "answered_by": entry.model}
             result = entry.answer
         else:
-            reply = await answer(calls, self.cfg, self.policies, text, timestamp, ticket, cache_prompt=False)
+            if generate is None:
+                reply = await answer(calls, self.cfg, self.policies, text, timestamp, ticket, cache_prompt=False)
+            else:
+                reply, routing = await generate()
+                detail.update(routing)
             result = str(reply.result)
             if key is not None and display is not None:
                 detail |= {"cache_action": "miss", "key": display}

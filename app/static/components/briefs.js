@@ -2,27 +2,31 @@ export const laneLabels = { control: "Without the lever", candidate: "With the l
 
 export const pages = {
   prompt_caching: {
+    question: "Can the model reuse work on the input?",
     intro: "Same questions, model and policies. Can the model reuse work on the input?",
     baseline: "Put each new question before the shared policies. The leading text changes, so reuse is less likely.",
     receipt: "Compare tokens written to cache with tokens read from cache. Inspect any request to see the actual usage.",
     acceptance: "A support answer passes if it meets the required facts, policy citations and decision checks.",
   },
   model_routing: {
+    question: "Does the cost of choosing a model pay off?",
     intro: "The same support questions and policies in both lanes. Does the cost of choosing a model pay off?",
     baseline: "Send every question to the larger, more capable model, even when a smaller model could handle it.",
     receipt: "Check which model answered, what the route cost and whether the answer passed.",
     acceptance: "A support answer passes if it meets the required facts, policy citations and decision checks.",
   },
   response_cache: {
+    question: "Can a saved answer replace a fresh one without changing the facts?",
     intro: "The same support questions in both lanes. Can a saved answer replace a fresh one without changing the facts?",
     baseline: "Generate every answer from scratch. Both lanes disable model input caching on the supported deployment.",
     receipt: "A hit skips generation, not grading. The ledger reports input-cache reads and writes separately.",
     acceptance: "A saved or fresh answer faces the same checks for the current question.",
   },
   retry_killswitch: {
-    intro: "The same invoices, checks and simulated currency tool in both lanes. Which failures are worth another try?",
-    baseline: "Retry failures even when the error repeats, until the safety ceiling or the presenter stops new retries.",
-    receipt: "A human handoff explains why the retries stopped and what input is needed. It does not count as a pass.",
+    question: "Which failures are worth another attempt?",
+    intro: "The same invoices, checks and simulated currency tool in both lanes. Which failures are worth another attempt?",
+    baseline: "Keep making attempts even when the error repeats, until the safety ceiling or the presenter stops further attempts.",
+    receipt: "A human handoff explains why processing stopped and what input is needed. It does not count as a pass.",
     acceptance: "An invoice is accepted only if it passes the app’s validation and the reviewer approves it.",
   },
   scoreboard: {
@@ -30,10 +34,10 @@ export const pages = {
   },
 };
 
-const retrySetup = [
+const attemptSetup = [
   "Run the same extraction, currency check and validation in both lanes. The app simulates the currency tool; it always fails for USD and EUR in this demo.",
-  "On retry, recalculate derived amounts only when a second extraction confirms the printed inputs. Then validate and review the result.",
-  "Record repeated fields and error codes. Show whether each retry corrected a failure or repeated work.",
+  "On a later attempt, recalculate derived amounts only when both extractions agree on the printed inputs. Then validate and review the result.",
+  "Record repeated fields and error codes. Show whether each attempt corrected a failure or repeated work.",
 ];
 
 export const experiments = {
@@ -96,21 +100,21 @@ export const experiments = {
     ],
   },
   guardrails: {
-    change: "Make the initial attempt, then retry at most twice per invoice. If it still fails, stop and show a human handoff.",
-    watch: "A retry can fix an extraction error, but the simulated currency outage needs a verified rate. Compare Retry 2 with the baseline safety ceiling.",
+    change: "Make up to three attempts per invoice. If the invoice still fails, stop and show a human handoff.",
+    watch: "Another attempt can fix an extraction error, but the simulated currency outage needs a verified rate. Compare Attempt 3 with the baseline safety ceiling.",
     steps: [
-      ...retrySetup,
-      "Stop after two retries or sooner at the document token budget. An authorized presenter can stop new baseline retries without stopping this lane.",
+      ...attemptSetup,
+      "Stop after Attempt 3 or sooner at the document token budget. An authorized presenter can stop extra baseline attempts without stopping this lane.",
     ],
   },
   no_retries: {
     counterexample: true,
-    change: "Hand off after the first failed attempt. Clean invoices still have a chance to pass; nothing gets a second try.",
+    change: "Allow one attempt per invoice. Accept invoices that pass the checks and hand off any failures.",
     watch: "Look at the recoverable invoices. Fewer calls can mean more handoffs and a higher cost per accepted invoice.",
     steps: [
       "Use the same extraction and checks in both lanes. The simulated currency tool still fails for USD and EUR.",
-      "Set the retry allowance to zero. Send any failed first attempt to a person along with the errors.",
-      "Count invoices saved by a retry in the other lane before judging what the reduced spend bought you.",
+      "Send any failed first attempt to a person along with the errors.",
+      "Count invoices saved by a later attempt in the other lane before judging what the reduced spend bought you.",
     ],
   },
   tight: {
@@ -118,15 +122,15 @@ export const experiments = {
     change: "Add a small spend cap per invoice on top of the evidence and token limits. The app checks it after each paid attempt.",
     watch: "Look for where the cap triggers. It can stop a runaway loop, but it can also stop a recoverable invoice too soon.",
     steps: [
-      ...retrySetup,
-      "Stop at repeated evidence, the document token limit or the second retry, even if the document still fails.",
-      "Check the spend cap after each failed attempt. One paid attempt can cross it; a cap is not a refund. Compare handoffs with successful retries.",
+      ...attemptSetup,
+      "Stop at repeated evidence, the document token limit or Attempt 3, even if the document still fails.",
+      "Check the spend cap after each failed attempt. One paid attempt can cross it; a cap is not a refund. Compare handoffs with invoices that pass on a later attempt.",
     ],
   },
 };
 
 export const supportAgentNote = "The app manages caching and decides when to call the answer service. A response-cache hit skips the answer agent; a miss or a bypass calls it.";
-export const orchestrationNote = "A Foundry agent generates a response where configured. The app handles cache lookups, Decision calls, the simulated currency tool, validation and retry rules outside the agent.";
+export const orchestrationNote = "A Foundry agent generates a response where configured. The app handles cache lookups, Decision calls, the simulated currency tool, validation and attempt limits outside the agent.";
 
 export const responsesExample = `# Get the active agent version and a Microsoft Entra token for the project.
 reference = {

@@ -8,7 +8,7 @@ import pytest
 
 from app.agents import catalog
 from app.calls import CallSession
-from app.dataset import load_dataset
+from app.dataset import COMBINED_LEVER, COMBINED_MODE, load_dataset
 from app.fake import FIXTURES
 from app.foundry import CallContext, LiveClient, ModelError
 from app.guards import SpendWindow
@@ -16,7 +16,7 @@ from app.levers.model_routing import route
 from app.levers.prompt_caching import answer
 from app.levers.response_cache import ResponseCache
 from app.pricing import PriceBook
-from app.prompts import ANSWER_SCHEMA
+from app.prompts import ANSWER_SCHEMA, EXTRACT_SCHEMA
 from app.settings import Settings
 
 
@@ -140,6 +140,38 @@ async def test_response_cache_lanes_send_same_prompt_with_no_cache_key(cache_mod
     for body in posts:
         assert body.get("prompt_cache_options") == ({"mode": "explicit"} if cache_mode == "explicit" else None)
         assert "prompt_cache_key" not in body and "prompt_cache_breakpoint" not in json.dumps(body)
+
+
+async def test_combined_generation_preserves_named_agents_for_each_workload_and_lane():
+    settings = Settings(azure_openai_base_url="https://example.openai.azure.com/openai/v1/",
+                        foundry_project_endpoint="https://example.services.ai.azure.com/api/projects/example")
+    agents = catalog(settings)
+    calls = [
+        ("rc-01", "control", ANSWER_SCHEMA, "support-baseline"),
+        ("rc-01", "candidate", ANSWER_SCHEMA, "support-lever-small"),
+        ("mr-03", "candidate", ANSWER_SCHEMA, "support-lever"),
+        ("inv-03", "control", EXTRACT_SCHEMA, "invoice-baseline"),
+        ("inv-03", "candidate", EXTRACT_SCHEMA, "invoice-lever"),
+    ]
+    expected = iter(agents[name] for _, _, _, name in calls)
+
+    def respond(request):
+        spec = next(expected)
+        assert request.url.path.endswith("/openai/v1/responses")
+        ref = json.loads(request.content)["agent_reference"]
+        assert ref == {"type": "agent_reference", "name": spec.name, "version": "7"}
+        return httpx.Response(200, json={
+            "id": "test-response", "model": spec.deployment, "status": "completed", "agent_reference": ref,
+            "usage": {"input_tokens": 1800, "output_tokens": 20},
+        })
+
+    async with mock_foundry(settings, respond) as live:
+        live.versions.update({spec.name: "7" for spec in agents.values()})
+        for request_id, lane, schema, name in calls:
+            ctx = CallContext(COMBINED_LEVER, COMBINED_MODE, lane, request_id)
+            body = {"messages": [{"role": "user", "content": "Fixture"}], "response_format": schema}
+            result = await live.invoke("chat", agents[name].deployment, body, ctx)
+            assert (result.agent, result.agent_version) == (agents[name].name, "7")
 
 
 async def test_foundry_router_sends_preview_controls_and_verifies_paid_selection(tmp_path):

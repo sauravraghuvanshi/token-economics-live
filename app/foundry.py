@@ -83,7 +83,7 @@ def response_error(status: int) -> str:
         401: "Foundry did not accept the Entra credentials.",
         403: "Foundry denied access. Check the managed identity role and resource networking.",
         404: "Foundry could not find the agent, deployment, or API endpoint.",
-        429: "Foundry rate limit reached. Retry after quota is available.",
+        429: "Foundry rate limit reached. Make another attempt when quota is available.",
     }.get(status, f"Foundry returned HTTP {status}.")
 
 
@@ -197,7 +197,7 @@ class LiveClient:
         if kind in {"chat", "router"}:
             schema = body.get("response_format", {}).get("json_schema", {}).get("name")
             if ctx.lane in {"control", "candidate"} and schema != "invoice_review":
-                keys = lane_keys(ctx.lever, ctx.mode)[ctx.lane]
+                keys = lane_keys("retry_killswitch" if schema == "invoice" else ctx.lever, ctx.mode)[ctx.lane]
                 matching = [self.agents[key] for key in keys if self.agents[key].deployment == deployment]
                 if len(matching) != 1 or matching[0].schema != body.get("response_format"):
                     raise ModelError("There is no matching Foundry agent for this lane and model.")

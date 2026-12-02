@@ -12,7 +12,7 @@ from playwright.sync_api import Browser, Cookie, Locator, Page, Request, expect,
 def sign_in(browser: Browser, base_url: str) -> list[Cookie]:
     context = browser.new_context(base_url=base_url)
     try:
-        for path in ("/api/config", "/api/scoreboard"):
+        for path in ("/api/config", "/api/scoreboard", "/api/demo"):
             result = context.request.get(path, max_redirects=0)
             if result.status not in (302, 401):
                 raise AssertionError(f"Anonymous {path} returned {result.status}, expected a sign-in challenge.")
@@ -26,8 +26,8 @@ def sign_in(browser: Browser, base_url: str) -> list[Cookie]:
         page = context.new_page()
         print("Complete Microsoft sign-in in the browser. The session won't be saved to disk.", flush=True)
         with page.expect_request(account_picker):
-            page.goto("/", wait_until="domcontentloaded")
-        page.locator("#run").wait_for(state="visible", timeout=180_000)
+            page.goto("/.auth/login/aad?post_login_redirect_uri=%2F", wait_until="domcontentloaded")
+        expect(page.get_by_role("button", name="Demo mode")).to_be_enabled(timeout=180_000)
         cookies = context.cookies(base_url)
         if not any(cookie["name"] == "AppServiceAuthSession" for cookie in cookies):
             raise AssertionError("Microsoft sign-in did not establish an App Service session.")
@@ -88,14 +88,15 @@ def lane_receipt(page: Page, request_id: str, lane: str) -> Locator:
     )
 
 
-def verify_retry_handoffs(page: Page, mode: str, count: int) -> None:
-    stop = {
-        "guardrails": "The retry limit was reached.",
-        "no_retries": "This mode does not allow retries.",
-        "tight": "The document spend cap stopped further retries.",
+def verify_invoice_handoffs(page: Page, mode: str, count: int) -> None:
+    stop, stop_label = {
+        "guardrails": ("The attempt limit was reached.", "attempt limit"),
+        "no_retries": ("This mode allows only one attempt.", "single-attempt rule"),
+        "tight": ("The document spend cap stopped further attempts.", "spend cap"),
     }[mode]
     guardrails = mode == "guardrails"
-    chain = "Initial attempt ✕ → Retry 1 ✕ → Retry 2 ✕" if guardrails else "Initial attempt ✕"
+    chain = "Attempt 1 ✕ → Attempt 2 ✕ → Attempt 3 ✕" if guardrails else "Attempt 1 ✕"
+    expect(page.locator("#readout")).to_contain_text(f"stopped by the {stop_label}")
     fixtures = [("inv-03", "USD", "NWA-20931", "6,000"), ("inv-06", "EUR", "FD-2026-118", "5,000")]
     for request_id, currency, number, total in fixtures[:2 if count == 6 else 1]:
         receipt = lane_receipt(page, request_id, "candidate")
@@ -113,22 +114,28 @@ def verify_retry_handoffs(page: Page, mode: str, count: int) -> None:
         expect(baseline.locator(".attempt-chain")).to_contain_text(re.compile(r"Attempt 6.*safety ceiling"))
         expect(baseline.get_by_role("region", name="Human handoff")).to_have_count(0)
 
-    expect(lane_receipt(page, "inv-01", "candidate").locator(".receipt-grade")).to_have_text("✓ Pass")
-    expect(lane_receipt(page, "inv-01", "candidate").get_by_role("region", name="Human handoff")).to_have_count(0)
+    for lane in ("control", "candidate"):
+        clean = lane_receipt(page, "inv-01", lane)
+        expect(clean.locator(".attempt-chain")).to_have_text("Attempt 1 ✓ → Accepted")
+        expect(clean.locator(".receipt-grade")).to_have_text("✓ Pass")
+        expect(clean.get_by_role("region", name="Human handoff")).to_have_count(0)
     if mode == "no_retries":
         handoff = lane_receipt(page, "inv-02", "candidate").get_by_role("region", name="Human handoff")
+        expect(handoff).to_contain_text("The invoice did not pass after 1 attempt.")
         expect(handoff).to_contain_text("Confirm the correct total and taxes from the invoice.")
     if guardrails:
-        expect(lane_receipt(page, "inv-02", "candidate").locator(".attempt-chain")).to_have_text(
-            "Initial attempt ✕ → Retry 1 ✓ → Accepted"
-        )
+        for lane in ("control", "candidate"):
+            expect(lane_receipt(page, "inv-02", lane).locator(".attempt-chain")).to_have_text(
+                "Attempt 1 ✕ → Attempt 2 ✓ → Accepted"
+            )
         opener = page.get_by_role("button", name="Inspect inv-03 candidate", exact=True)
         opener.click()
         drawer = page.get_by_role("dialog", name="inv-03 · candidate")
         handoff = drawer.get_by_role("region", name="Human handoff")
         expect(drawer.get_by_text("Needs human review", exact=False)).to_be_visible()
-        expect(handoff).to_contain_text("The initial attempt and 2 retries did not pass.")
+        expect(handoff).to_contain_text("The invoice did not pass after 3 attempts.")
         expect(handoff).to_contain_text("a verified USD-to-INR exchange rate")
+        expect(drawer.get_by_text("Extra transport attempts: 0", exact=True).first).to_be_visible()
         verify_layout(page)
         page.keyboard.press("Escape")
         expect(opener).to_be_focused()
@@ -171,7 +178,7 @@ def verify_fake_mode(page: Page, title: str, mode: str, count: int, code: str | 
         for request_id in ("rc-03", "rc-06"):
             expect(candidate(request_id).get_by_text("Wrong answer from cache", exact=False)).to_be_visible()
     else:
-        verify_retry_handoffs(page, mode, count)
+        verify_invoice_handoffs(page, mode, count)
 
     verify_howto(page, "FAKE DATA")
     verify_layout(page)
@@ -193,12 +200,40 @@ def verify_inspect(page: Page, lane: str, agent: str | None = None) -> None:
     expect(opener).to_be_focused()
 
 
+def verify_scoreboard_landing(page: Page) -> None:
+    tab = page.get_by_role("button", name="Scoreboard", exact=True)
+    expect(tab).to_have_attribute("aria-current", "page")
+    expect(page.get_by_role("heading", name="Scoreboard", exact=True)).to_be_visible()
+    expect(page.locator("#bench")).to_be_hidden()
+    scoreboard = page.get_by_role("region", name="Scoreboard", exact=True)
+    expect(scoreboard.get_by_role("heading", name="Power-user month", exact=True)).to_be_visible()
+    expect(scoreboard.get_by_label("Requests per power user per month", exact=False)).to_have_value("2000")
+    expect(scoreboard.get_by_label("Seat price, USD per month", exact=False)).to_have_value("25")
+    pick = scoreboard.get_by_role("combobox")
+    if pick.locator('option[value="prompt_caching/default"]').count():
+        expect(pick).to_have_value("prompt_caching/default")
+
+
+def verify_demo_landing(page: Page) -> None:
+    switch = page.get_by_role("group", name="Viewing mode")
+    expect(switch.get_by_role("button", name="Demo Mode", exact=True)).to_have_attribute("aria-pressed", "true")
+    expect(switch.get_by_role("button", name="Self-Drive Mode", exact=True)).to_have_attribute("aria-pressed", "false")
+    expect(page.get_by_role("heading", name="Lever outcomes", exact=True)).to_be_visible()
+    overview = page.get_by_role("region", name="Demo overview")
+    expect(overview.locator(".demo-card")).to_have_count(4)
+    expect(overview.locator(".demo-card details:not([open])")).to_have_count(4)
+    expect(overview.locator("#demo-projection")).to_be_hidden()
+    expect(overview.get_by_role("button", name="Run combined comparison")).to_be_hidden()
+    expect(page.locator("#scoreboard")).to_be_hidden()
+
+
 def verify_scoreboard(page: Page, count: int, badge: str) -> None:
     page.get_by_role("button", name="Scoreboard", exact=True).click()
     expect(page.locator("#scoreboard tbody tr")).to_have_count(count)
     expect(page.locator("#scoreboard").get_by_text(badge, exact=True).first).to_be_visible()
     expect(page.get_by_role("heading", name="Power-user month")).to_be_visible()
     expect(page.get_by_text("Projection from one live run, not a forecast.")).to_be_visible()
+    expect(page.locator(".projection").get_by_role("combobox")).to_have_value("prompt_caching/default")
     verify_layout(page)
 
 
@@ -211,6 +246,187 @@ def verify_themes(page: Page) -> None:
     page.get_by_role("button", name="Larger text").click()
     expect(page.locator("#large")).to_have_attribute("aria-pressed", "true")
     verify_layout(page)
+
+
+def verify_live_combined(page: Page, run_id: str, plan: dict, config: dict) -> None:
+    response = page.request.get(f"/api/runs/{run_id}")
+    assert response.ok, f"Combined run receipt returned HTTP {response.status}."
+    run = response.json()
+    assert run["done"] and run["source"] == "live"
+    expected_ids = [request["id"] for request in plan["requests"]]
+    agents = {
+        "support": config["tabs"]["model_routing"]["agents"]["decision_router"],
+        "invoices": config["tabs"]["retry_killswitch"]["agents"]["guardrails"],
+    }
+    for lane in ("control", "candidate"):
+        rows = [row for row in run["results"] if row["lane"] == lane]
+        assert [row["request_id"] for row in rows] == expected_ids
+        for row in rows:
+            paid = [call for call in row["calls"] if call["deployment"]]
+            detail = row["lever_detail"]
+            if lane == "candidate" and row["cohort"] == "invoices":
+                assert 1 <= len(detail["attempts"]) <= config["retry_attempts"]["candidate"]
+            if lane == "candidate" and row["cohort"] == "support" and detail.get("cache_action") == "hit":
+                assert not paid, f"{row['request_id']} used a model despite an answer-cache hit."
+                continue
+            foundry = [call for call in paid if call.get("foundry_agent")]
+            assert foundry, f"{row['request_id']} {lane} has no Foundry generation receipt."
+            assert all(call["foundry_agent"] in agents[row["cohort"]][lane] and call["foundry_response_id"]
+                       and call["foundry_agent_version"] for call in foundry)
+            assert all(call["raw_usage"] and call["cost_usd"] is not None for call in paid)
+
+    summary = run["summary"]
+    assert summary["complete"], "Some Live calls or prices were missing."
+    for cohort, lanes in summary["cohorts"].items():
+        passes = ", ".join(f"{lane} {row['accepted']}/{row['done']}" for lane, row in lanes.items())
+        print(f"Live combined {cohort}: {passes}.", flush=True)
+    control, candidate = summary["control"], summary["candidate"]
+    print(f"Live combined cost per accepted outcome (USD): {control['cpa_usd']} -> {candidate['cpa_usd']}; "
+          f"quality held: {summary['signal']['quality_holds']}; savings verdict: {summary['signal']['keep']}.",
+          flush=True)
+
+
+def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
+    live = config["mode"] == "live"
+    full = page.locator("#scoreboard")
+    overview = page.get_by_role("region", name="Demo overview")
+    demo_mode = page.get_by_role("button", name="Demo Mode", exact=True)
+    self_drive = page.get_by_role("button", name="Self-Drive Mode", exact=True)
+    monthly = full.get_by_label("Requests per power user per month", exact=False)
+    monthly.fill("3000")
+    demo_mode.click()
+    expect(demo_mode).to_have_attribute("aria-pressed", "true")
+    expect(full).to_be_hidden()
+    expect(overview.locator(".demo-card")).to_have_count(4)
+    expect(overview.locator(".demo-card .pill.fake")).to_have_count(0 if live else 4)
+    evidence = page.request.get("/api/demo")
+    assert evidence.ok, f"Demo evidence returned HTTP {evidence.status}."
+    data = evidence.json()
+
+    prompt = overview.locator(".demo-card").filter(has=page.get_by_role("heading", name="Prompt caching", exact=True))
+    benchmark = next(item for item in data["benchmarks"] if item["lever"] == "prompt_caching")
+    if benchmark["result"]:
+        expect(prompt.get_by_text("Cost per accepted outcome", exact=True)).to_be_visible()
+        expect(prompt.get_by_text("Average latency", exact=True)).to_be_visible()
+        expect(prompt.get_by_text("Best Outcome" if benchmark["best"] else "Current outcome", exact=True)).to_be_visible()
+    expect(prompt.get_by_text("Accepted", exact=True)).to_have_count(0)
+    prompt.get_by_text("View History", exact=True).click()
+    prior = [row for row in data["history"] if row["lever"] == "prompt_caching"]
+    if prior:
+        expect(prompt.locator("tbody tr")).to_have_count(len(prior))
+    else:
+        expect(prompt.get_by_text("No completed measurements or recordings yet.")).to_be_visible()
+    verify_layout(page)
+    prompt.get_by_text("View History", exact=True).click()
+
+    overview.get_by_text("Seat economics", exact=True).click()
+    expect(overview.get_by_text("Illustrative, not measured")).to_be_visible()
+    expect(overview.get_by_label("Requests per power user per month", exact=False)).to_have_value("2000")
+    expect(overview.get_by_label("Seat price, USD per month", exact=False)).to_have_value("25")
+    projection = overview.locator(".projection-results")
+    initial = projection.inner_text()
+    overview.get_by_label("Requests per power user per month", exact=False).fill("2500")
+    if overview.locator("#demo-projection").get_by_role("combobox").is_enabled():
+        expect(projection).not_to_have_text(initial)
+    overview.get_by_text("Seat economics", exact=True).click()
+
+    overview.get_by_role("button", name="Open Prompt caching experiment").click()
+    expect(page.locator("#run")).to_be_visible()
+    expect(page.locator("#replay")).to_be_visible()
+    expect(page.locator("#brief")).to_be_hidden()
+    expect(page.locator("#receipt-area")).to_be_hidden()
+    expect(page.get_by_role("button", name="How to implement")).to_have_count(0)
+    expect(page.locator("#demo-experiment")).to_contain_text("Without the lever → With the lever")
+    count = page.locator("#count").input_value()
+    if not live:
+        with page.expect_response(lambda response: urlsplit(response.url).path == "/api/runs"
+                                  and response.request.method == "POST") as submitted:
+            page.locator("#run").click()
+        assert submitted.value.status == 202
+        total = int(count) * 2
+        expect(page.locator("#progress")).to_have_text(f"{total}/{total} lane results · complete")
+        expect(page.locator("#demo-experiment").get_by_text("FAKE DATA", exact=True)).to_be_visible()
+        expect(page.locator("#receipt-area")).to_be_hidden()
+
+    history = page.locator("#experiment-history")
+    history.get_by_text("View History", exact=True).click()
+    if prior or not live:
+        expect(history.get_by_role("region", name="Prompt caching measurements and recordings")).to_be_visible()
+        expect(history.get_by_text("Policies first", exact=True).first).to_be_visible()
+    history.get_by_text("View History", exact=True).click()
+    page.locator("#demo-details").get_by_text("Details", exact=True).click()
+    expect(page.locator("#brief")).to_be_visible()
+    expect(page.locator("#receipt-area")).to_be_visible()
+    expect(page.get_by_role("button", name="How to implement")).to_be_visible()
+    self_drive.click()
+    expect(page.get_by_role("heading", name="Prompt caching", exact=True)).to_be_visible()
+    expect(page.locator("#mode")).to_have_value(benchmark["mode"])
+    expect(page.locator("#count")).to_have_value(count)
+    expect(page.locator("#brief")).to_be_visible()
+    page.get_by_role("button", name="Scoreboard", exact=True).click()
+    expect(monthly).to_have_value("3000")
+
+    demo_mode.click()
+    overview.get_by_text("Combined comparison", exact=True).click()
+    plan = data["combined"]
+    expected = len(plan["requests"])
+    run = overview.get_by_role("button", name="Run combined comparison")
+    replay = overview.get_by_role("button", name="Replay combined comparison")
+    if not plan["recording_available"]:
+        expect(replay).to_be_disabled()
+        expect(overview.get_by_text("No combined result yet.", exact=False)).to_be_visible()
+    if live and not code:
+        run.click()
+        access = page.get_by_role("dialog", name="Demo access code")
+        expect(access).to_be_visible()
+        access.get_by_role("button", name="Cancel", exact=True).click()
+        expect(access).not_to_be_visible()
+        self_drive.click()
+        expect(full).to_be_visible()
+        return
+    board = page.request.get("/api/scoreboard").json()
+    with page.expect_response(lambda response: urlsplit(response.url).path == "/api/runs"
+                              and response.request.method == "POST") as submitted:
+        run.click()
+        if code and not page.evaluate("sessionStorage.getItem('demo-access') !== null"):
+            page.get_by_label("Access code", exact=True).fill(code)
+            page.get_by_role("button", name="Continue", exact=True).click()
+    response = submitted.value
+    assert response.status == 202, f"Combined POST /api/runs returned HTTP {response.status}."
+    status = overview.locator("#demo-progress")
+    complete = f"{expected * 2}/{expected * 2} lane results · complete"
+    timeout = 300_000 if live else 5_000
+    expect(status).to_have_text(complete, timeout=timeout)
+    summary = overview.locator("#demo-combined-result")
+    expect(summary.locator(".pill")).to_have_text("LIVE" if live else "FAKE DATA")
+    if live:
+        verify_live_combined(page, response.json()["run_id"], plan, config)
+    else:
+        expect(summary).to_contain_text("10/10 → 10/10")
+        expect(summary).to_contain_text("4/6 → 4/6")
+        expect(summary).to_contain_text("2 invoices need human review")
+    metrics = summary.locator(".demo-measures").all_inner_texts()
+
+    overview.get_by_text("Combined run receipts", exact=True).click()
+    expect(overview.locator("#demo-receipts .lane-head")).to_have_count(expected * 2)
+    opener = overview.get_by_role("button", name="Inspect inv-06 candidate", exact=True)
+    opener.click()
+    drawer = page.get_by_role("dialog", name="inv-06 · candidate")
+    handoff = drawer.get_by_role("region", name="Human handoff")
+    expect(handoff).to_contain_text("The invoice did not pass after 3 attempts.")
+    expect(handoff).to_contain_text("a verified EUR-to-INR exchange rate")
+    page.keyboard.press("Escape")
+    expect(opener).to_be_focused()
+    verify_layout(page)
+
+    replay.click()
+    expect(summary.locator(".pill")).to_have_text("REPLAY · LIVE recording" if live else "REPLAY · FAKE recording",
+                                                 timeout=timeout)
+    expect(status).to_have_text(complete, timeout=timeout)
+    assert summary.locator(".demo-measures").all_inner_texts() == metrics
+    assert page.request.get("/api/scoreboard").json() == board
+    self_drive.click()
+    expect(full).to_be_visible()
 
 
 def verify_live_or_offline(page: Page, config: dict, first: bool, code: str | None, screenshots: Path | None) -> None:
@@ -258,7 +474,6 @@ def verify_live_or_offline(page: Page, config: dict, first: bool, code: str | No
             access.get_by_role("button", name="Cancel", exact=True).click()
             expect(access).not_to_be_visible()
     verify_scoreboard(page, 9, scoreboard_badge)
-    verify_themes(page)
 
 
 def main() -> None:
@@ -301,6 +516,9 @@ def main() -> None:
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
             page.goto("/")
+            verify_demo_landing(page)
+            page.get_by_role("button", name="Self-Drive Mode", exact=True).click()
+            verify_scoreboard_landing(page)
             assert page.evaluate("""async () => {
               const faces = await Promise.all(['20px "IBM Plex Sans"', '20px "Newsreader"']
                 .map(font => document.fonts.load(font)));
@@ -313,23 +531,25 @@ def main() -> None:
             assert mode_count == 9, "Configure the full set of nine modes before verification."
             if args.source != "fake":
                 verify_live_or_offline(page, config, width == 1920, code, args.screenshots)
+                if args.source == "live":
+                    verify_demo_mode(page, config, code if width == 1920 else None)
+                verify_themes(page)
                 assert not errors, errors
                 print(f"{width}x{height}: {args.source} briefs, Scoreboard, fonts and controls passed.", flush=True)
                 context.close()
                 continue
             expect(page.locator("#status")).to_have_text("FAKE DATA")
-            expect(page.locator("#run")).to_be_enabled()
             for tab in config["tabs"].values():
                 for mode in tab["modes"]:
                     verify_fake_mode(page, tab["title"], mode, tab["max"], code)
 
-            open_mode(page, "Retry & kill switch", "guardrails")
-            expect(page.locator("#mode option:checked")).to_have_text("Two-retry guardrail")
+            open_mode(page, "Attempts & kill switch", "guardrails")
+            expect(page.locator("#mode option:checked")).to_have_text("Three-attempt guardrail")
             page.get_by_role("button", name="Replay last run").click()
             expect(page.locator("#status")).to_have_text(re.compile(r"^REPLAY · recorded .+ IST · FAKE DATA$"))
             expect(page.locator("#progress")).to_have_text("12/12 lane results · complete")
-            expect(page.get_by_text("Earlier retry policy", exact=False)).to_have_count(0)
-            verify_retry_handoffs(page, "guardrails", 6)
+            expect(page.get_by_text("Earlier attempt policy", exact=False)).to_have_count(0)
+            verify_invoice_handoffs(page, "guardrails", 6)
             page.get_by_role("button", name="Prompt caching", exact=True).click()
             verify_inspect(page, "candidate")
             before = page.locator("#kpis").inner_text()
@@ -338,13 +558,12 @@ def main() -> None:
             expect(page.locator("#progress")).to_have_text("20/20 lane results · complete")
             assert page.locator("#kpis").inner_text() == before
             verify_scoreboard(page, 9, "REPLAY · FAKE recording")
-            projection = page.locator(".projection [aria-live]")
-            initial = projection.inner_text()
-            page.get_by_label("Requests per power user per month", exact=False).fill("2000")
-            expect(projection).not_to_have_text(initial)
+            verify_demo_mode(page, config, code)
             verify_themes(page)
+            page.reload()
+            verify_demo_landing(page)
             assert not errors, errors
-            print(f"{width}x{height}: nine Fake modes, Inspect, Replay, Scoreboard and controls passed.", flush=True)
+            print(f"{width}x{height}: nine Fake modes, Scoreboard and combined Demo mode passed.", flush=True)
             context.close()
         browser.close()
 
