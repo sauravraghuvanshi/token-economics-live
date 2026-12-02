@@ -58,7 +58,7 @@
           </div>
           <div class="run-status">
             <span id="progress" class="measure" role="status"></span>
-            <progress id="run-meter" value="0" max="10" aria-label="Lane results received" hidden></progress>
+            <progress id="run-meter" value="0" aria-label="Comparison progress" hidden></progress>
           </div>
         </form>
       </div>
@@ -122,23 +122,16 @@
         <summary>How outcomes are selected</summary>
         <div>
           <p><strong>Best Outcome</strong> means the lowest median change in cost per accepted outcome among
-            comparable strategies that held quality. We show a real measurement nearest that median. Latency is
-            reported, not used to break ties.</p>
+            comparable strategies that held quality. We show a real measurement nearest that median.
+            It is a cost verdict, not a speed ranking.</p>
           <p>Comparisons use the same workload size, source, settings, and initial cache-read state. Fresh-input
             routing and shared-prefix routing are not ranked together. A saved recording or a run that did not
             qualify is shown as a current outcome, not a best outcome.</p>
           <p>Prompt caches expire under the provider's policy. Changing the model or deployment can start a separate
             cache. A reused response must still pass the same checks.</p>
-        </div>
-      </details>
-      <details class="demo-disclosure">
-        <summary>Seat economics</summary>
-        <div class="demo-opening">
-          <div id="demo-projection"></div>
-          <aside class="demo-story" aria-label="Illustrative opening example">
-            <p class="eyebrow">Illustrative, not measured</p>
-            <dl><div><dt>Seat price</dt><dd>$25</dd></div><div><dt>AI cost</dt><dd>$200</dd></div></dl>
-          </aside>
+          <p>Latency is measured per input, not for the whole batch. Individual levers report call time
+            including any provider waits and extra transport attempts. The combined run also includes
+            local processing. Open Inspect on a receipt to see the individual call times.</p>
         </div>
       </details>
       <details id="demo-finale" class="demo-disclosure">
@@ -179,6 +172,16 @@
             <summary>View combined history</summary>
             <div id="demo-combined-history-content"></div>
           </details>
+        </div>
+      </details>
+      <details class="demo-disclosure">
+        <summary>Power-user month · all levers</summary>
+        <div class="demo-opening">
+          <div id="demo-projection"></div>
+          <aside class="demo-story" aria-label="Illustrative opening example">
+            <p class="eyebrow">Illustrative, not measured</p>
+            <dl><div><dt>Seat price</dt><dd>$25</dd></div><div><dt>AI cost</dt><dd>$200</dd></div></dl>
+          </aside>
         </div>
       </details>
     </section>

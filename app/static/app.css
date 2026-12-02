@@ -330,7 +330,7 @@ progress { display: block; width: min(100%, 11rem); height: .35rem; margin: .25r
 .projection h2 { margin: .16rem 0 .18rem; }
 .projection p { color: var(--muted); font-size: .91rem; }
 .projection .projection-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .41rem .65rem; margin-top: .46rem; }
-.projection-controls label:first-child { grid-column: 1 / -1; }
+#scoreboard .projection-controls label:first-child { grid-column: 1 / -1; }
 .projection-results { display: grid; align-content: center; gap: .39rem; padding: .6rem .8rem; background: var(--glaze); border-inline-start: 2px solid var(--accent); }
 .projection-results > .pill { justify-self: start; }
 .projection-results small { color: var(--muted); overflow-wrap: anywhere; }
@@ -350,6 +350,8 @@ tbody tr:nth-child(even) { background: var(--inset); }
 .score-source .pill { margin-top: .14rem; }
 .score-source > div { font-size: .78rem; }
 .quality-note { display: block; font-size: .77rem; font-weight: 600; }
+.score-ledger .quality-note.miss { color: var(--miss); }
+td[data-label="Avg. latency"] small { display: block; }
 td[data-label="Avg. latency"] .stat-pair { grid-template-columns: auto auto auto; justify-content: start; white-space: nowrap; }
 .empty-note { padding: .7rem 1rem; background: var(--sheet); border: 1px solid var(--line); border-left: 3px solid var(--accent); }
 
@@ -397,8 +399,8 @@ pre { margin-block: .27rem .5rem; padding: .55rem; border: 1px solid var(--line)
   #scoreboard .projection-controls { grid-template-columns: 1fr; }
 }
 @media (min-width: 1080px) and (max-width: 1549px) {
-  .projection .projection-controls { grid-template-columns: minmax(0, 1.35fr) repeat(2, minmax(0, 1fr)); align-items: end; }
-  .projection-controls label:first-child { grid-column: auto; }
+  #scoreboard .projection-controls { grid-template-columns: minmax(0, 1.35fr) repeat(2, minmax(0, 1fr)); align-items: end; }
+  #scoreboard .projection-controls label:first-child { grid-column: auto; }
 }
 @media (max-width: 1050px) {
   .comparison.has-cache { grid-template-columns: minmax(0, 1fr); }

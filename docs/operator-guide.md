@@ -348,10 +348,11 @@ customEvents
 
 ## Present and recover
 
-**Demo Mode** opens on four lever cards. Show the cost and latency before and
-after, then open a lever to run or replay it. **Details** exposes the setup,
+**Demo Mode** opens with four collapsed lever cards. Select **Expand** to show
+the cost and latency before and after; opening another lever hides the first.
+Select **Open experiment** to run or replay it. **Details** exposes the setup,
 checks, implementation guide, and receipts. **Self-Drive Mode** opens that
-detail for the same experiment and restores the original Scoreboard.
+detail for the same experiment and restores its Scoreboard.
 
 - Use comparable runs to establish **Best Outcome**. The headline uses the
   full batch when available and matches configuration, prices, source, and
@@ -362,9 +363,16 @@ detail for the same experiment and restores the original Scoreboard.
   winner. Saved recordings are labelled Replay; older four-attempt runs appear
   only in history. Each lever's **View History** keeps completed measurements
   in `DATA_DIR/demo-history.json`; replay does not add a measurement.
-- **Seat economics** contains the monthly projection and the illustrative
-  $25 seat / $200 AI-cost example. Estimated model usage is not a forecast or
-  a total seat margin.
+- Progress shows inputs compared, not lane receipts. A five-request run ends at
+  **5/5 requests compared** once both lanes report for every request. Replay
+  uses the size of the saved run. **Inspect** includes the duration and usage
+  for each call; the Scoreboard omits Batch and Accepted but flags a drop in
+  passes. Full counts remain in the experiment details and Demo history.
+- Latency is measured, not a savings target. Single-lever results average the
+  recorded call chain; the combined result averages per-input lane processing,
+  not elapsed batch time. Prefix hits still generate, routing adds classification,
+  response-cache misses still generate (and similarity checks add an embedding
+  call), and attempt limits help repeated failures rather than early passes.
 - Open **Combined comparison** and select **Run combined comparison** (requires Decision). At the default
   maximum, both lanes process ten support tickets and six invoices. The
   optimized lane checks a run-local fact cache before routing; misses use a
@@ -372,6 +380,12 @@ detail for the same experiment and restores the original Scoreboard.
   provider-reported usage, expiry and the selected deployment. Invoices stop
   after at most three attempts in the optimized lane. Check both cohort pass
   counts, latency and unresolved handoffs.
+- Open **Power-user month · all levers** below it for the same combined result. It
+  compares model cost **without any lever** and **with all applicable levers**
+  at 2,000 monthly successful requests and a $25 seat, both editable. The
+  estimate assumes the same input mix and is unavailable without comparable
+  combined evidence. It is not a forecast or a total seat margin; the
+  illustrative $25 seat / $200 AI-cost example is separate.
 - Open **Combined run receipts** for the calls and handoff inputs. Live uses
   provider usage priced at configured rates, not an Azure invoice. The input
   data and FX outage are synthetic. Fake uses fixtures; Replay streams saved

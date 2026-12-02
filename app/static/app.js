@@ -1,6 +1,6 @@
 import { experiments, laneLabels, orchestrationNote, pages, responsesExample, supportAgentNote } from "./components/briefs.js";
 import { renderCombined, renderDemoBoard, renderDemoExperiment, renderDemoHistory } from "./components/demo.js";
-import { metrics, readout } from "./components/evidence.js";
+import { comparisonProgress, metrics, readout } from "./components/evidence.js";
 import { attemptLabel, attemptStopLabel, byId as $, el, ist, json, pill, sourceText, usd } from "./components/format.js";
 import { agentLine, details, inspect, layout, modeLabel, rows, scoreboard } from "./components/render.js";
 
@@ -9,7 +9,7 @@ const state = {
   runs: {}, cache: {}, starting: false, cacheWorking: false, boardReplay: false,
   projection: { volume: "2000", seat: "25", pick: "prompt_caching/default" },
   demoView: false, demoData: null, combinedRun: null,
-  demoProjection: { volume: "2000", seat: "25", pick: "prompt_caching/default" },
+  demoProjection: { volume: "2000", seat: "25" },
 };
 const tab = () => state.config?.tabs[state.lever];
 const currentKey = () => `${state.lever}/${state.mode[state.lever]}`;
@@ -309,14 +309,12 @@ function renderRun() {
       state.config.prefix_layout?.prefix || 0, run.source, shownSource(run)));
     cachePanel(run);
   }
-  const progress = run.results ? `${run.results.length}/${2 * count} lane results`
-    + ` · ${run.error ? "stopped" : run.done ? "complete" : run.reconnecting ? "reconnecting" : "streaming"}`
-    : "";
-  if ($("progress").textContent !== progress) $("progress").textContent = progress;
+  const progress = comparisonProgress(run, state.lever === "retry_killswitch" ? "document" : "request");
+  if ($("progress").textContent !== progress.text) $("progress").textContent = progress.text;
   const meter = $("run-meter");
-  meter.hidden = !run.results;
-  meter.max = 2 * count;
-  meter.value = run.results?.length || 0;
+  meter.hidden = !run.runCount;
+  meter.max = run.runCount || 1;
+  meter.value = progress.compared;
   retryMonitor(run);
   buttons();
   statusUI();
@@ -400,7 +398,7 @@ async function refreshBoard() {
 
 function drawCombined() {
   const run = state.combinedRun, data = state.demoData, evidence = $("demo-evidence");
-  renderCombined(run, data?.combined_result, data?.combined);
+  renderCombined(run, data?.combined_result, data?.combined, state.demoProjection);
   evidence.hidden = !run?.results.length;
   if (!evidence.hidden && evidence.open && data) {
     const receipts = $("demo-receipts");
@@ -427,7 +425,6 @@ async function refreshDemo() {
   const sequence = ++demoSequence;
   $("demo-overview").setAttribute("aria-busy", "true");
   if (!state.demoData && demoBoard()) {
-    renderDemoBoard(null, state.config.tabs, state.demoProjection, openDemoExperiment);
     $("demo-status").textContent = "Loading comparison evidence…";
   }
   try {
@@ -436,7 +433,7 @@ async function refreshDemo() {
     state.demoData = data;
     $("demo-status").textContent = "";
     if (demoBoard()) {
-      renderDemoBoard(data, state.config.tabs, state.demoProjection, openDemoExperiment);
+      renderDemoBoard(data, state.config.tabs, openDemoExperiment);
       drawCombined();
       if ($("demo-combined-history").open) drawHistory("demo-combined-history-content", data.combined.lever);
     } else if (tab()) {
@@ -637,7 +634,7 @@ async function start(replay = false, combined = false) {
       : post("/api/runs", { lever, mode, count }, true));
     if (!result) return;
     const run = { id: result.run_id, source: replay ? "replay" : state.config.mode, results: [],
-      requests: new Map(), attempts: new Map(), lastAttempts: {}, runCount: count, done: false };
+      requests: new Map(), attempts: new Map(), lastAttempts: {}, runCount: replay ? null : count, done: false };
     state.active = run;
     if (combined) state.combinedRun = run;
     else state.runs[key] = run;

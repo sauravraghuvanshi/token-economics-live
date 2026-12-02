@@ -40,9 +40,10 @@ buys too few usable results.
 
 When the [Microsoft sign-in gate](docs/operator-guide.md#microsoft-sign-in-for-the-hosted-demo)
 is enabled, choose a work or school account in the demo's Entra directory.
-The app opens in **Demo Mode**: cost per accepted outcome and latency come first,
-with a strategy and brief quality verdict on each lever card. Open **View History**
-for that lever's runs, or **Open experiment** to run or replay a comparison.
+The app opens in **Demo Mode**. **Expand** a lever to show its cost per accepted
+outcome, measured latency, strategy, and quality verdict. Opening another lever
+hides the first. Use **View History** for past measurements or **Open experiment**
+to run or replay the comparison.
 **Best Outcome** is reserved for comparable savings that held quality; archived
 or non-qualifying measurements are shown as current outcomes.
 
@@ -50,8 +51,11 @@ Switch to **Self-Drive Mode** for the full setup, implementation guidance,
 receipts, and Scoreboard, without changing your selected experiment or its result.
 The Scoreboard's **Power-user month** calculator defaults to **Prompt caching ·
 Policies first** when available, **2,000** monthly requests, and a **$25** seat.
-In Demo Mode, open **Seat economics** for the calculator and the illustrative
-$25 seat / $200 AI-cost example, or **Combined comparison** to run all levers together.
+In Demo Mode, run or replay **Combined comparison**, then open **Power-user month ·
+all levers** just below it to compare monthly model cost **without any lever** and
+**with all applicable levers**. The estimate uses the combined result at the same
+support and invoice mix, not individual savings added together. The $25 seat /
+$200 AI-cost example is separate and illustrative.
 
 Pick a lever and select **Replay last run** to watch a recorded comparison
 without an access code or model calls. For a fresh Live run, choose a workload
@@ -60,8 +64,12 @@ size, select **Run**, and enter the code provided by the demo operator.
 ## Demo walkthrough
 
 1. Pick a lever and read **Without the lever**, **With the lever**, and **What to look for**. Start with **Prompt caching**, which changes only the prompt layout.
-2. Replay or run the comparison. Open **Inspect** on a request to see why it passed or failed, what the model returned, and which usage was billed.
-3. Use **How to implement** for the selected mode's implementation steps. Then open **Scoreboard** to compare spend and acceptance across modes.
+2. Replay or run the comparison. Progress counts each input once, after both lanes report. Open **Inspect** to see why it passed or failed, what the model returned, and each call's measured latency and billed usage.
+3. Use **How to implement** for the selected mode's implementation steps. Open **Scoreboard** to compare spend and latency across modes; the experiment receipts retain the full pass counts.
+
+A lever can lower cost without lowering latency. Prefix hits still generate an
+answer, routing adds classification, response-cache misses still call the model,
+and attempt limits help repeated failures, not invoices that already pass early.
 
 The [included recordings](replays/) cover all nine modes at full size.
 [Play them offline](#replay-a-live-recording-offline), or use the hosted app to

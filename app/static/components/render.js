@@ -1,5 +1,5 @@
 import { laneLabels } from "./briefs.js";
-import { unitCost } from "./evidence.js";
+import { comparisonIssue, latencyComparison, unitCost } from "./evidence.js";
 import { attemptLabel, attemptStopLabel, byId as $, comparison, el, ist, json, latency, num, pct, pill, sourceText, usd } from "./format.js";
 
 const svg = (tag, props) => {
@@ -307,6 +307,9 @@ export function inspect(row, lane, question, prefixCount, source, sourceLabel, r
     article.append(heading);
     const agent = agentLine("Foundry agent", [call.foundry_agent]);
     if (agent) article.append(agent);
+    if (call.deployment && call.latency_ms != null) {
+      article.append(el("p", `Call latency: ${latency(call.latency_ms)}`, "muted"));
+    }
     const addID = (label, value) => {
       if (!value) return;
       const p = el("p", `${label}: `);
@@ -363,51 +366,67 @@ const pairCell = (left, right) => {
   return grid;
 };
 
-export function projection(runs, tabs, prefs, presenter = false) {
+export function projection(runs, tabs, prefs, allLevers = false) {
   const card = el("section", null, "projection");
   const about = el("div");
   about.append(el("span", "Illustrative seat economics", "eyebrow"), el("h2", "Power-user month"),
-    el("p", presenter ? "Cost per accepted outcome × monthly volume. Not a forecast."
-      : "Projection from one live run, not a forecast."));
-  if (!presenter) about.append(el("p", "Multiply cost per accepted outcome by the number of successful requests you want to deliver."));
+    el("p", allLevers ? "Projection from one combined run, not a forecast." : "Projection from one live run, not a forecast."),
+    el("p", allLevers ? "Cost per accepted outcome × monthly successful requests, assuming the same support and invoice mix."
+      : "Multiply cost per accepted outcome by the number of successful requests you want to deliver."));
   const output = el("div", null, "projection-results");
-  const controls = el("div", null, "projection-controls"), pick = el("select"), quantity = el("input"), price = el("input");
+  const controls = el("div", null, "projection-controls");
+  const pick = allLevers ? null : el("select"), quantity = el("input"), price = el("input");
+  const labels = allLevers ? { control: "Without any lever", candidate: "With all applicable levers" } : laneLabels;
   quantity.type = price.type = "number";
   quantity.min = price.min = "0";
   quantity.value = prefs.volume;
   price.value = prefs.seat;
   price.step = "0.01";
   output.setAttribute("aria-live", "polite");
-  runs.forEach(run => {
-    const option = el("option", `${tabs[run.lever]?.title || run.lever} · ${scoreLabel(run, tabs)} · ${scoreSource(run)}`);
-    option.value = `${run.lever}/${run.mode}`;
-    pick.append(option);
-  });
-  if (!runs.length) {
-    pick.append(el("option", "No completed runs"));
-    pick.disabled = true;
-  } else if (runs.some(run => `${run.lever}/${run.mode}` === prefs.pick)) {
-    pick.value = prefs.pick;
+  if (pick) {
+    for (const run of runs) {
+      const option = el("option", `${tabs[run.lever]?.title || run.lever} · ${scoreLabel(run, tabs)} · ${scoreSource(run)}`);
+      option.value = `${run.lever}/${run.mode}`;
+      pick.append(option);
+    }
+    if (!runs.length) {
+      pick.append(el("option", "No completed runs"));
+      pick.disabled = true;
+    } else if (runs.some(run => `${run.lever}/${run.mode}` === prefs.pick)) {
+      pick.value = prefs.pick;
+    }
   }
   for (const [title, control] of [["Run", pick], ["Requests per power user per month · your assumption", quantity],
     ["Seat price, USD per month · illustrative", price]]) {
+    if (!control) continue;
     const label = el("label", title);
     label.append(control);
     controls.append(label);
   }
   function update() {
     Object.assign(prefs, { volume: quantity.value, seat: price.value });
-    const r = runs[pick.selectedIndex], n = quantity.valueAsNumber, seat = price.valueAsNumber;
+    const r = runs[pick?.selectedIndex ?? 0], n = quantity.valueAsNumber, seat = price.valueAsNumber;
     if (!r) {
-      output.replaceChildren(el("p", "Complete a run or play a recording to estimate monthly cost."));
+      output.replaceChildren(el("p", allLevers
+        ? "Open Combined comparison and run or replay it to estimate monthly cost."
+        : "Complete a run or play a recording to estimate monthly cost."));
       return;
+    }
+    const badge = pill(r.source, `Source: ${scoreSource(r)}`);
+    if (allLevers) {
+      const issue = comparisonIssue(r) || (Object.keys(labels).some(name => r.summary[name]?.cpa_usd == null)
+        ? "Both sides need a measured cost per accepted outcome." : "");
+      if (issue) {
+        output.replaceChildren(badge, el("p", `Projection unavailable. ${issue}`));
+        return;
+      }
     }
     const render = name => {
       const value = r.summary[name]?.cpa_usd;
       const valid = value != null && r.summary.complete !== false && n >= 0 && Number.isFinite(n);
       const monthly = valid ? Number(value) * n : NaN;
       const node = el("div");
-      node.append(el("small", laneLabels[name]), el("strong", Number.isFinite(monthly) ? usd(monthly, 2) : "n/a"));
+      node.append(el("small", labels[name]), el("strong", Number.isFinite(monthly) ? usd(monthly, 2) : "n/a"));
       if (seat > 0 && Number.isFinite(monthly / seat)) node.append(el("small", `${pct(monthly * 100 / seat)} of seat price`));
       return node;
     };
@@ -415,13 +434,13 @@ export function projection(runs, tabs, prefs, presenter = false) {
     results.append(render("control"), el("span", "→"), render("candidate"));
     const note = r.source === "fake" ? "Synthetic values for illustration only."
       : r.source === "replay" ? "Uses the saved values, not a new measurement." : "Model usage only; excludes hosting and human work.";
-    output.replaceChildren(pill(r.source, `Source: ${scoreSource(r)}`), results, el("small", note));
-    if (r.summary.candidate.accepted < r.summary.control.accepted || (presenter && r.summary.signal?.quality_holds === false)) {
-      output.append(el("small", presenter ? "Quality fell in at least one group."
+    output.replaceChildren(badge, results, el("small", note));
+    if (r.summary.candidate.accepted < r.summary.control.accepted || (allLevers && r.summary.signal?.quality_holds === false)) {
+      output.append(el("small", allLevers ? "Quality fell in at least one group."
         : "Fewer outcomes passed with the lever in this run.", "quality-note miss"));
     }
   }
-  pick.addEventListener("change", () => {
+  pick?.addEventListener("change", () => {
     prefs.pick = pick.value;
     update();
   });
@@ -446,7 +465,7 @@ export function scoreboard(root, runs, tabs, prefs) {
   group.setAttribute("aria-label", "Latest run metrics by mode");
   group.tabIndex = 0;
   const table = el("table"), head = el("thead"), tr = el("tr");
-  const labels = ["Experiment / mode", "Batch", "Accepted", "Cost per accepted", "Unit-cost change",
+  const labels = ["Experiment / mode", "Cost per accepted", "Unit-cost change",
     "Total cost", "Total-cost change", "Avg. latency", "Time / source"];
   for (const label of labels) {
     const th = el("th", label);
@@ -461,21 +480,25 @@ export function scoreboard(root, runs, tabs, prefs) {
     const complete = r.summary.complete !== false;
     const name = el("div", tabs[r.lever]?.title || r.lever);
     name.append(el("small", scoreLabel(r, tabs)));
+    if (c.done === a.done && a.accepted < c.accepted) {
+      name.append(el("small", "Fewer outcomes passed", "quality-note miss"));
+    }
     const time = el("div"), timestamp = r.recorded_at || r.started_at;
     const date = el("div", ist(timestamp, true));
     date.title = ist(timestamp);
     time.append(date, pill(r.source, scoreSource(r)));
     const money = lane => complete ? usd(lane.cost_usd) : "—";
-    const quality = el("div");
-    quality.append(pairCell(c.accepted, a.accepted));
-    const net = a.accepted - c.accepted;
-    if (net && c.done === a.done) quality.append(el("small", `${Math.abs(net)} ${net < 0 ? "fewer" : "more"} passed`, `quality-note ${net < 0 ? "miss" : "pass"}`));
-    const values = [name, r.count, quality, pairCell(unitCost(c, !complete), unitCost(a, !complete)),
+    const duration = el("div");
+    duration.append(pairCell(latency(c.avg_latency_ms), latency(a.avg_latency_ms)));
+    if (c.avg_latency_ms > 0 && a.avg_latency_ms > c.avg_latency_ms) {
+      duration.append(el("small", `${latencyComparison(c, a)} with the lever`, "warn"));
+    }
+    const values = [name, pairCell(unitCost(c, !complete), unitCost(a, !complete)),
       complete ? comparison(r.summary.cpa_change_pct) : "Incomplete",
       pairCell(money(c), money(a)), complete ? comparison(r.summary.savings_pct, true) : "—",
-      pairCell(latency(c.avg_latency_ms), latency(a.avg_latency_ms)), time];
+      duration, time];
     for (const [i, value] of values.entries()) {
-      const td = el("td", null, i === 3 || i === 4 ? "score-unit" : i === 8 ? "score-source" : "");
+      const td = el("td", null, i === 1 || i === 2 ? "score-unit" : i === labels.length - 1 ? "score-source" : "");
       td.dataset.label = labels[i];
       td.append(value);
       row.append(td);

@@ -6,6 +6,31 @@ export const unitCost = (lane, incomplete = false) => {
   if (!lane?.done || incomplete || lane.complete === false) return "—";
   return lane.accepted === 0 ? "n/a" : usd(lane.cpa_usd, 5);
 };
+export const latencyComparison = (control, candidate) => control.avg_latency_ms > 0 && candidate.avg_latency_ms != null
+  ? comparison((candidate.avg_latency_ms / control.avg_latency_ms - 1) * 100) : "Unavailable";
+
+export function comparisonProgress(run, input) {
+  if (!run?.results) return { compared: 0, text: "" };
+  const { runCount: count, results } = run;
+  if (!count) return { compared: 0, text: run.error || "Loading recording…" };
+  const baseline = new Set(results.filter(row => row.lane === "control").map(row => row.request_id));
+  const pairs = new Set(results.filter(row => row.lane === "candidate" && baseline.has(row.request_id))
+    .map(row => row.request_id));
+  const compared = pairs.size;
+  const phase = run.error ? "stopped" : run.done ? compared === count ? "complete" : "incomplete"
+    : run.reconnecting ? "reconnecting" : "running";
+  return { compared, text: `${compared}/${count} ${input}${count === 1 ? "" : "s"} compared · ${phase}` };
+}
+
+export function comparisonIssue(run) {
+  const { summary } = run;
+  if (summary.baseline_stop_requested) return "The presenter stopped the baseline.";
+  if (summary.prompt_cache_activity) return "Unexpected input-cache activity prevents comparison.";
+  if (!summary.complete) return "Some calls or prices are missing.";
+  if ((run.results_source || run.source) === "live" && run.prices_verified !== true) return "Prices are not verified.";
+  return "";
+}
+
 const modelMix = lane => Object.entries(lane?.model_mix || {});
 const modelCount = models => `${models.length} ${models.length === 1 ? "model" : "models"}`;
 const modelNames = models => models.map(([model, n]) => `${n} × ${model.replace(/-\d{4}-\d{2}-\d{2}$/, "")}`).join(" · ");

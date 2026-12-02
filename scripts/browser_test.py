@@ -63,7 +63,13 @@ def verify_howto(page: Page, badge: str) -> None:
     expect(opener).to_be_focused()
 
 
-def start_run(page: Page, count: int, code: str | None, timeout: int = 5_000) -> None:
+def verify_progress(page: Page, count: int, inputs: str, timeout: int = 5_000) -> None:
+    expect(page.locator("#progress")).to_have_text(f"{count}/{count} {inputs} compared · complete", timeout=timeout)
+    expect(page.locator("#run-meter")).to_have_attribute("max", str(count))
+    expect(page.locator("#run-meter")).to_have_attribute("value", str(count))
+
+
+def start_run(page: Page, count: int, code: str | None, timeout: int = 5_000, *, inputs: str = "requests") -> None:
     page.locator("#count").select_option(str(count))
     with page.expect_response(
         lambda response: urlsplit(response.url).path == "/api/runs" and response.request.method == "POST"
@@ -77,7 +83,7 @@ def start_run(page: Page, count: int, code: str | None, timeout: int = 5_000) ->
     current = urlsplit(page.url)
     assert response.request.header_value("origin") == f"{current.scheme}://{current.netloc}"
     assert response.request.header_value("referer") == page.url
-    expect(page.locator("#progress")).to_have_text(f"{count * 2}/{count * 2} lane results · complete", timeout=timeout)
+    verify_progress(page, count, inputs, timeout)
     expect(page.locator("#kpis .metric-value")).to_have_count(4)
     expect(page.locator("#requests .lane-head")).to_have_count(count * 2)
 
@@ -143,7 +149,7 @@ def verify_invoice_handoffs(page: Page, mode: str, count: int) -> None:
 
 def verify_fake_mode(page: Page, title: str, mode: str, count: int, code: str | None) -> None:
     open_mode(page, title, mode)
-    start_run(page, count, code)
+    start_run(page, count, code, inputs="documents" if title == "Attempts & kill switch" else "requests")
     expect(page.locator("#status")).to_have_text("FAKE DATA")
 
     def candidate(request_id: str) -> Locator:
@@ -189,6 +195,7 @@ def verify_inspect(page: Page, lane: str, agent: str | None = None) -> None:
     opener.click()
     drawer = page.get_by_role("dialog", name=f"pc-02 · {lane}")
     expect(drawer.get_by_text("Raw usage", exact=True)).to_be_visible()
+    expect(drawer.get_by_text(re.compile(r"^Call latency: \d"))).to_be_visible()
     if agent:
         expect(drawer.get_by_text(agent, exact=True)).to_be_visible()
         expect(drawer.get_by_text("Agent version:", exact=False)).to_be_visible()
@@ -221,7 +228,11 @@ def verify_demo_landing(page: Page) -> None:
     expect(page.get_by_role("heading", name="Lever outcomes", exact=True)).to_be_visible()
     overview = page.get_by_role("region", name="Demo overview")
     expect(overview.locator(".demo-card")).to_have_count(4)
-    expect(overview.locator(".demo-card details:not([open])")).to_have_count(4)
+    expect(overview.locator(".demo-card[open]")).to_have_count(0)
+    expect(overview.get_by_text("Expand", exact=True)).to_have_count(4)
+    expect(overview.locator(":scope > details > summary")).to_have_text([
+        "How outcomes are selected", "Combined comparison", "Power-user month · all levers",
+    ])
     expect(overview.locator("#demo-projection")).to_be_hidden()
     expect(overview.get_by_role("button", name="Run combined comparison")).to_be_hidden()
     expect(page.locator("#scoreboard")).to_be_hidden()
@@ -229,8 +240,15 @@ def verify_demo_landing(page: Page) -> None:
 
 def verify_scoreboard(page: Page, count: int, badge: str) -> None:
     page.get_by_role("button", name="Scoreboard", exact=True).click()
-    expect(page.locator("#scoreboard tbody tr")).to_have_count(count)
-    expect(page.locator("#scoreboard").get_by_text(badge, exact=True).first).to_be_visible()
+    board = page.locator("#scoreboard")
+    expect(board.locator("tbody tr")).to_have_count(count)
+    expect(board.locator("thead th")).to_have_text([
+        "Experiment / mode", "Cost per accepted", "Unit-cost change", "Total cost",
+        "Total-cost change", "Avg. latency", "Time / source",
+    ])
+    expect(board.get_by_text(badge, exact=True).first).to_be_visible()
+    if badge == "REPLAY · FAKE recording":
+        expect(board.get_by_text("Fewer outcomes passed", exact=True).first).to_be_visible()
     expect(page.get_by_role("heading", name="Power-user month")).to_be_visible()
     expect(page.get_by_text("Projection from one live run, not a forecast.")).to_be_visible()
     expect(page.locator(".projection").get_by_role("combobox")).to_have_value("prompt_caching/default")
@@ -286,6 +304,32 @@ def verify_live_combined(page: Page, run_id: str, plan: dict, config: dict) -> N
           flush=True)
 
 
+def verify_unpaired_progress(page: Page) -> None:
+    progress = page.evaluate("""async () => {
+        const { comparisonProgress } = await import('/static/components/evidence.js');
+        const run = { runCount: 2, results: [
+            { request_id: 'a', lane: 'candidate' }, { request_id: 'b', lane: 'control' }
+        ] };
+        const pending = comparisonProgress(run, 'request').text;
+        const match = { request_id: 'a', lane: 'control' };
+        run.results.push(match, match);
+        const partial = comparisonProgress(run, 'request').text;
+        return [pending, partial, comparisonProgress({ ...run, done: true }, 'request').text];
+    }""")
+    assert progress == [
+        "0/2 requests compared · running",
+        "1/2 requests compared · running",
+        "1/2 requests compared · incomplete",
+    ]
+
+
+def verify_monthly_cost(projection: Locator, result: dict, volume: int, source: str) -> None:
+    expect(projection.locator(".pill")).to_have_text(f"Source: {source}")
+    expect(projection.locator("strong")).to_have_text([
+        f"${float(result[lane]['cpa_usd']) * volume:.2f}" for lane in ("control", "candidate")
+    ])
+
+
 def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     live = config["mode"] == "live"
     full = page.locator("#scoreboard")
@@ -303,7 +347,11 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     assert evidence.ok, f"Demo evidence returned HTTP {evidence.status}."
     data = evidence.json()
 
-    prompt = overview.locator(".demo-card").filter(has=page.get_by_role("heading", name="Prompt caching", exact=True))
+    prompt = overview.locator('.demo-card[data-lever="prompt_caching"]')
+    routing = overview.locator('.demo-card[data-lever="model_routing"]')
+    prompt_header = prompt.locator(".demo-card-head")
+    prompt_header.press("Enter")
+    expect(prompt_header.get_by_text("Hide", exact=True)).to_be_visible()
     benchmark = next(item for item in data["benchmarks"] if item["lever"] == "prompt_caching")
     if benchmark["result"]:
         expect(prompt.get_by_text("Cost per accepted outcome", exact=True)).to_be_visible()
@@ -318,17 +366,29 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
         expect(prompt.get_by_text("No completed measurements or recordings yet.")).to_be_visible()
     verify_layout(page)
     prompt.get_by_text("View History", exact=True).click()
+    routing.locator(".demo-card-head").click()
+    expect(overview.locator(".demo-card[open]")).to_have_count(1)
+    expect(routing.locator(".demo-card-body")).to_be_visible()
+    expect(prompt.locator(".demo-card-body")).to_be_hidden()
+    prompt_header.click()
+    expect(routing.locator(".demo-card-body")).to_be_hidden()
 
-    overview.get_by_text("Seat economics", exact=True).click()
+    seat_economics = overview.get_by_text("Power-user month · all levers", exact=True)
+    seat_economics.click()
     expect(overview.get_by_text("Illustrative, not measured")).to_be_visible()
-    expect(overview.get_by_label("Requests per power user per month", exact=False)).to_have_value("2000")
-    expect(overview.get_by_label("Seat price, USD per month", exact=False)).to_have_value("25")
-    projection = overview.locator(".projection-results")
-    initial = projection.inner_text()
-    overview.get_by_label("Requests per power user per month", exact=False).fill("2500")
-    if overview.locator("#demo-projection").get_by_role("combobox").is_enabled():
-        expect(projection).not_to_have_text(initial)
-    overview.get_by_text("Seat economics", exact=True).click()
+    project = overview.locator("#demo-projection")
+    volume = project.get_by_label("Requests per power user per month", exact=False)
+    expect(volume).to_have_value("2000")
+    expect(project.get_by_label("Seat price, USD per month", exact=False)).to_have_value("25")
+    expect(project.get_by_role("combobox")).to_have_count(0)
+    projection = project.locator(".projection-results")
+    if not data["combined_result"]:
+        expect(projection).to_contain_text("Open Combined comparison and run or replay it")
+        expect(projection.locator("strong")).to_have_count(0)
+    elif not live:
+        verify_monthly_cost(projection, data["combined_result"]["summary"], 2000, "FAKE DATA")
+    volume.fill("2500")
+    seat_economics.click()
 
     overview.get_by_role("button", name="Open Prompt caching experiment").click()
     expect(page.locator("#run")).to_be_visible()
@@ -337,16 +397,25 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     expect(page.locator("#receipt-area")).to_be_hidden()
     expect(page.get_by_role("button", name="How to implement")).to_have_count(0)
     expect(page.locator("#demo-experiment")).to_contain_text("Without the lever → With the lever")
-    count = page.locator("#count").input_value()
     if not live:
+        page.evaluate("""async ({ benchmark, tabs }) => {
+            const { renderDemoExperiment } = await import('/static/components/demo.js');
+            benchmark.result.summary.control.avg_latency_ms = 5200;
+            benchmark.result.summary.candidate.avg_latency_ms = 6100;
+            renderDemoExperiment({}, benchmark.count, 'prompt_caching', benchmark.mode, tabs, benchmark);
+        }""", {"benchmark": benchmark, "tabs": config["tabs"]})
+        outcome = page.locator("#demo-experiment")
+        expect(outcome).to_contain_text("5.2 s → 6.1 s")
+        expect(outcome).to_contain_text("Slower in this run. A prefix hit saves input work")
+        page.locator("#count").select_option(str(config["tabs"]["prompt_caching"]["min"]))
         with page.expect_response(lambda response: urlsplit(response.url).path == "/api/runs"
                                   and response.request.method == "POST") as submitted:
             page.locator("#run").click()
         assert submitted.value.status == 202
-        total = int(count) * 2
-        expect(page.locator("#progress")).to_have_text(f"{total}/{total} lane results · complete")
+        verify_progress(page, config["tabs"]["prompt_caching"]["min"], "requests")
         expect(page.locator("#demo-experiment").get_by_text("FAKE DATA", exact=True)).to_be_visible()
         expect(page.locator("#receipt-area")).to_be_hidden()
+    count = page.locator("#count").input_value()
 
     history = page.locator("#experiment-history")
     history.get_by_text("View History", exact=True).click()
@@ -367,6 +436,9 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     expect(monthly).to_have_value("3000")
 
     demo_mode.click()
+    expect(prompt.locator(".demo-card-body")).to_be_visible()
+    seat_economics.click()
+    expect(volume).to_have_value("2500")
     overview.get_by_text("Combined comparison", exact=True).click()
     plan = data["combined"]
     expected = len(plan["requests"])
@@ -394,7 +466,7 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     response = submitted.value
     assert response.status == 202, f"Combined POST /api/runs returned HTTP {response.status}."
     status = overview.locator("#demo-progress")
-    complete = f"{expected * 2}/{expected * 2} lane results · complete"
+    complete = f"{expected}/{expected} inputs compared · complete"
     timeout = 300_000 if live else 5_000
     expect(status).to_have_text(complete, timeout=timeout)
     summary = overview.locator("#demo-combined-result")
@@ -405,6 +477,10 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
         expect(summary).to_contain_text("10/10 → 10/10")
         expect(summary).to_contain_text("4/6 → 4/6")
         expect(summary).to_contain_text("2 invoices need human review")
+        result = page.request.get(f"/api/runs/{response.json()['run_id']}").json()["summary"]
+        expect(projection.get_by_text("Without any lever", exact=True)).to_be_visible()
+        expect(projection.get_by_text("With all applicable levers", exact=True)).to_be_visible()
+        verify_monthly_cost(projection, result, 2500, "FAKE DATA")
     metrics = summary.locator(".demo-measures").all_inner_texts()
 
     overview.get_by_text("Combined run receipts", exact=True).click()
@@ -424,6 +500,8 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
                                                  timeout=timeout)
     expect(status).to_have_text(complete, timeout=timeout)
     assert summary.locator(".demo-measures").all_inner_texts() == metrics
+    if not live:
+        verify_monthly_cost(projection, result, 2500, "REPLAY · FAKE recording")
     assert page.request.get("/api/scoreboard").json() == board
     self_drive.click()
     expect(full).to_be_visible()
@@ -455,7 +533,7 @@ def verify_live_or_offline(page: Page, config: dict, first: bool, code: str | No
         page.locator("#replay").click()
         expect(page.locator("#status")).to_have_text(re.compile(r"^REPLAY · recorded .+ IST$"), timeout=15_000)
         expect(page.locator("#progress")).to_have_text(
-            re.compile(r"^([1-9]\d*)/\1 lane results · complete$"), timeout=100_000,
+            re.compile(r"^([1-9]\d*)/\1 requests compared · complete$"), timeout=100_000,
         )
         expect(page.locator("#access")).not_to_be_visible()
         verify_inspect(page, "candidate", "tokecon-support-lever")
@@ -539,6 +617,8 @@ def main() -> None:
                 context.close()
                 continue
             expect(page.locator("#status")).to_have_text("FAKE DATA")
+            if width == 1920:
+                verify_unpaired_progress(page)
             for tab in config["tabs"].values():
                 for mode in tab["modes"]:
                     verify_fake_mode(page, tab["title"], mode, tab["max"], code)
@@ -547,15 +627,16 @@ def main() -> None:
             expect(page.locator("#mode option:checked")).to_have_text("Three-attempt guardrail")
             page.get_by_role("button", name="Replay last run").click()
             expect(page.locator("#status")).to_have_text(re.compile(r"^REPLAY · recorded .+ IST · FAKE DATA$"))
-            expect(page.locator("#progress")).to_have_text("12/12 lane results · complete")
+            verify_progress(page, 6, "documents")
             expect(page.get_by_text("Earlier attempt policy", exact=False)).to_have_count(0)
             verify_invoice_handoffs(page, "guardrails", 6)
             page.get_by_role("button", name="Prompt caching", exact=True).click()
             verify_inspect(page, "candidate")
             before = page.locator("#kpis").inner_text()
+            page.locator("#count").select_option(str(config["tabs"]["prompt_caching"]["min"]))
             page.get_by_role("button", name="Replay last run").click()
             expect(page.locator("#status")).to_have_text(re.compile(r"^REPLAY · recorded .+ IST · FAKE DATA$"))
-            expect(page.locator("#progress")).to_have_text("20/20 lane results · complete")
+            verify_progress(page, config["tabs"]["prompt_caching"]["max"], "requests")
             assert page.locator("#kpis").inner_text() == before
             verify_scoreboard(page, 9, "REPLAY · FAKE recording")
             verify_demo_mode(page, config, code)

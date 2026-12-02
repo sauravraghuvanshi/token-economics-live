@@ -58,11 +58,11 @@ Never call a real model from CI: tests run with FOUNDRY_MODE=fake.
 
 1. Open the App Service URL on a laptop at the venue and see a green **"Foundry live"** pill (or a red pill with the reason).
 2. Pick a lever tab, pick a mode, choose **N = 5–10 requests** (default 5; the Attempts tab uses 3–6 documents), and press **Run**.
-3. Watch each request appear as it completes: Control and Candidate side by side with the model that answered, tokens (uncached input, cached read, cache write, output, reasoning), latency, cost and pass or miss.
+3. Watch each request appear as it completes: Control and Candidate side by side with the model that answered, tokens (uncached input, cached read, cache write, output, reasoning), latency, cost and pass or miss. Progress counts an input only after both lanes report; Replay uses the recorded batch size.
 4. Watch the four KPI cards update live after every result.
 5. Click any request to open an **Inspect** drawer: the exact messages sent (the cached prefix collapsed, with its token count), the answer, the raw `usage` block, and the cost calculation line by line.
 6. Press **How to implement** to show the control-versus-candidate code for the current lever and mode.
-7. Open **Scoreboard**: one row per lever run (cost, accepted, cost per accepted outcome, change versus control, latency) plus the **power-user month** projection.
+7. Open **Scoreboard**: one row per mode with its latest spend, cost per accepted outcome, change versus control, and latency, plus the **power-user month** projection. Pass counts remain in the experiment details and Demo history.
 8. If Foundry or the network fails: press **Replay last run**, which plays back the last successful live run, badged **"REPLAY · recorded <date, time IST>"**.
 9. Optional: dark mode, larger text (A+), keyboard shortcuts (section 14).
 
@@ -429,7 +429,7 @@ Common to every tab: a title, a one-line subtitle, a mode switch, a count select
 
 ### 11.5 Scoreboard
 
-- A table with the latest completed run of each lever and mode: lever · mode · N · control cost · candidate cost · savings % · accepted (control, candidate) · cost per accepted (control, candidate) · change % · average latency · time (IST) · Live or Replay badge.
+- A table with the latest completed run of each lever and mode: experiment and mode · cost per accepted (control, candidate) · unit-cost change · total cost (control, candidate) · total-cost change · average latency · time (IST) and source. Mark modes where fewer outcomes passed; do not repeat batch size or acceptance columns.
 - Switching to Self-Drive Mode from the Demo overview opens the Scoreboard. Its **Power-user month** card selects **Prompt caching · Policies first** when available, retaining the actual source label. Inputs: "requests per power user per month" (default 2,000, labelled "your assumption") and "seat price, USD per month" (default 25, labelled "illustrative"). Output: projected monthly AI cost for control and candidate = cost per accepted × requests, and each as a percentage of the seat price. Label the card **"Projection from one live run, not a forecast."**
 
 ---
@@ -512,12 +512,15 @@ Each item in `calls[]`: `kind (chat|router|decision|embedding|tool|validator), d
 
 **Access code:** the first time a protected action is used, prompt for the code and keep it in `sessionStorage`.
 
-**Demo Mode:** The opening view leads with per-lever cost and latency,
-labels a best outcome only when comparable unit cost fell and quality held,
-and keeps each lever's history and details expandable. Seat economics and the
-combined comparison are also expandable. **Self-Drive Mode** retains the full
-experiment setup, receipts, guidance, and Scoreboard for the same selections.
-See [the presenter walkthrough](docs/operator-guide.md#present-and-recover).
+**Demo Mode:** The opening view has four collapsed lever cards. Show one at a
+time with **Expand** and **Hide**; each keeps its own history. Show measured
+latency even when the lever is slower, and explain the trade-off rather than
+treating lower cost as proof of faster execution. A best outcome still requires
+comparable unit-cost savings and held quality. **Power-user month · all levers**
+uses the measured **Combined comparison** or its saved recording only, showing
+cost without any lever versus with all applicable levers for the same mix.
+**Self-Drive Mode** retains the full experiment setup, receipts, guidance, and
+Scoreboard. See [the presenter walkthrough](docs/operator-guide.md#present-and-recover).
 
 ---
 

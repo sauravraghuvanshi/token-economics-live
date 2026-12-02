@@ -1,12 +1,23 @@
-import { unitCost } from "./evidence.js";
+import { comparisonIssue, comparisonProgress, latencyComparison, unitCost } from "./evidence.js";
 import { byId as $, comparison, el, ist, latency, num, pair, pill, sourceText, usd } from "./format.js";
 import { modeLabel, projection } from "./render.js";
 
 const source = run => pill(run.source, sourceText(run.source, run.results_source));
 const modeName = (run, tabs) => modeLabel(run.mode, tabs[run.lever]?.modes[run.mode] || run.mode);
 const passCounts = (c, a, count) => pair(`${c.accepted}/${count}`, `${a.accepted}/${count}`);
-const latencyChange = (c, a) => c.avg_latency_ms > 0 && a.avg_latency_ms != null
-  ? comparison((a.avg_latency_ms / c.avg_latency_ms - 1) * 100) : "Unavailable";
+const latencyFactors = {
+  prompt_caching: "A prefix hit saves input work, not answer generation or provider wait.",
+  model_routing: "Routed modes add classification, and a cheaper answer model is not necessarily faster.",
+  response_cache: "Hits skip generation. Misses still generate, and similarity mode adds an embedding call.",
+  retry_killswitch: "Attempt limits cut work only on invoices that would otherwise make another attempt.",
+  combined: "Cache misses still route and generate, and successful invoices still need extraction and review.",
+};
+
+function showLatencyTradeoff(root, lever, { control, candidate }) {
+  if (control.avg_latency_ms != null && candidate.avg_latency_ms > control.avg_latency_ms) {
+    root.append(el("p", `Slower in this run. ${latencyFactors[lever]}`, "demo-note warn"));
+  }
+}
 
 function measure(label, value, note = "") {
   const field = el("div", null, "demo-measure");
@@ -21,27 +32,26 @@ function summaryMetrics(summary) {
   const metrics = el("dl", null, "demo-measures");
   metrics.append(measure("Cost per accepted outcome", pair(unitCost(c, !summary.complete), unitCost(a, !summary.complete)),
     summary.cpa_change_pct == null ? "No comparable change" : comparison(summary.cpa_change_pct)),
-  measure("Average latency", pair(latency(c.avg_latency_ms), latency(a.avg_latency_ms)), latencyChange(c, a)));
+  measure("Average latency", pair(latency(c.avg_latency_ms), latency(a.avg_latency_ms)), latencyComparison(c, a)));
   return metrics;
 }
 
-function verdict(summary, originalSource, pricesVerified) {
-  if (summary.baseline_stop_requested) return "Presenter stop: no savings verdict.";
-  if (summary.prompt_cache_activity) return "Unexpected input-cache activity prevents a savings verdict.";
-  if (!summary.complete) return "Some calls or prices are missing. No savings verdict.";
-  if (originalSource === "live" && pricesVerified !== true) return "Prices are not verified. No savings verdict.";
+function verdict(run) {
+  const { summary } = run, issue = comparisonIssue(run);
+  if (issue) return `${issue} No savings verdict.`;
   if (summary.signal?.quality_holds === false) return "Quality fell. Not a win.";
   if (summary.cpa_change_pct == null) return "No comparable cost per accepted outcome.";
   return "";
 }
 
-function outcome(root, result, best, strategy, reason) {
+function outcome(root, lever, result, best, strategy, reason) {
   const { summary } = result;
-  const flag = verdict(summary, result.results_source || result.source, result.prices_verified) || reason;
+  const flag = verdict(result) || reason;
   const header = el("div", null, "demo-outcome-heading");
   header.append(el("span", best ? "Best Outcome" : "Current outcome", "eyebrow"), source(result));
   root.append(header, summaryMetrics(summary), el("p", `Strategy: ${strategy}`, "demo-strategy"),
     el("p", flag || (summary.signal?.keep ? "Quality held." : "No unit-cost improvement."), flag ? "warn" : "demo-note"));
+  showLatencyTradeoff(root, lever, summary);
 }
 
 export function renderDemoExperiment(run, count, lever, mode, tabs, benchmark) {
@@ -52,19 +62,19 @@ export function renderDemoExperiment(run, count, lever, mode, tabs, benchmark) {
   const strategy = modeName({ lever, mode }, tabs);
   if (!run.results) {
     if (benchmark?.result && benchmark.mode === mode && benchmark.count === count) {
-      outcome(root, benchmark.result, benchmark.best, strategy, benchmark.reason);
+      outcome(root, lever, benchmark.result, benchmark.best, strategy, benchmark.reason);
     } else {
       root.append(el("p", "Run both lanes or replay the last recording to see the result.", "demo-note"));
     }
     return;
   }
   if (!run.done || run.error || !run.kpis) {
-    root.append(el("p", run.error || "Comparing both lanes…", run.error ? "warn" : "demo-note"));
+    root.append(el("p", run.error || "Comparing each input with and without the lever…", run.error ? "warn" : "demo-note"));
     return;
   }
   const result = { ...run, summary: run.kpis, results_source: run.recording_source };
   const best = benchmark?.best && benchmark.result.run_id === run.id;
-  outcome(root, result, best, strategy);
+  outcome(root, lever, result, best, strategy);
   if (benchmark?.best && benchmark.mode !== mode) {
     root.append(el("p", `Best comparable strategy: ${modeName(benchmark, tabs)}.`, "demo-note"));
   }
@@ -74,16 +84,24 @@ export function renderDemoExperiment(run, count, lever, mode, tabs, benchmark) {
   }
 }
 
-function card(benchmark, tabs, index, rows, expanded, open) {
+function card(benchmark, tabs, index, rows, previous, open) {
   const { lever, mode, count, result, best, samples, reason } = benchmark;
-  const tile = el("article", null, "demo-card");
-  const head = el("div", null, "demo-card-head");
-  head.append(el("span", String(index + 1).padStart(2, "0"), "demo-index"), el("h3", tabs[lever].title));
-  tile.append(head);
+  const tile = el("details", null, "demo-card");
+  tile.dataset.lever = lever;
+  tile.setAttribute("name", "demo-lever-outcomes");
+  tile.open = previous?.open ?? false;
+  const head = el("summary", null, "demo-card-head");
+  const number = el("span", String(index + 1).padStart(2, "0"), "demo-index");
+  number.setAttribute("aria-hidden", "true");
+  const toggle = el("span", null, "demo-card-toggle");
+  toggle.setAttribute("aria-hidden", "true");
+  toggle.append(el("span", "Expand", "demo-expand"), el("span", "Hide", "demo-hide"));
+  head.append(number, el("span", tabs[lever].title, "demo-card-title"), toggle);
+  const body = el("div", null, "demo-card-body");
   if (result) {
-    outcome(tile, result, best, modeName(benchmark, tabs), reason);
+    outcome(body, lever, result, best, modeName(benchmark, tabs), reason);
   } else {
-    tile.append(el("p", reason, "demo-no-result"));
+    body.append(el("p", reason, "demo-no-result"));
   }
   const actions = el("div", null, "demo-card-actions");
   const button = el("button", "Open experiment");
@@ -92,7 +110,6 @@ function card(benchmark, tabs, index, rows, expanded, open) {
   button.onclick = () => open(lever, mode, count);
   actions.append(button);
   const disclosure = el("details", null, "demo-disclosure demo-card-history");
-  disclosure.dataset.lever = lever;
   const content = el("div");
   disclosure.append(el("summary", "View History"), content);
   const show = () => {
@@ -101,9 +118,10 @@ function card(benchmark, tabs, index, rows, expanded, open) {
     if (best && samples > 1) content.prepend(el("p", `${samples} matched runs. The card shows the measured result closest to their median.`));
   };
   disclosure.addEventListener("toggle", show);
-  disclosure.open = expanded;
-  if (expanded) show();
-  tile.append(actions, disclosure);
+  disclosure.open = previous?.querySelector(".demo-card-history").open ?? false;
+  if (disclosure.open) show();
+  body.append(actions, disclosure);
+  tile.append(head, body);
   return tile;
 }
 
@@ -136,7 +154,7 @@ export function renderDemoHistory(root, rows, tabs, lever) {
     const name = el("div", lever === "combined" ? "All applicable levers" : modeName(run, tabs));
     if (run.earlier_policy) name.append(el("small", "Earlier invoice attempt policy", "warn"));
     else {
-      const message = verdict(run.summary, run.results_source, run.prices_verified);
+      const message = verdict(run);
       if (message) name.append(el("small", message, "warn"));
     }
     const timestamp = el("div", ist(run.started_at, true));
@@ -144,7 +162,7 @@ export function renderDemoHistory(root, rows, tabs, lever) {
     const cost = el("div", pair(unitCost(c, !run.summary.complete), unitCost(a, !run.summary.complete)));
     cost.append(el("small", comparison(run.summary.cpa_change_pct), "demo-note"));
     const time = el("div", pair(latency(c.avg_latency_ms), latency(a.avg_latency_ms)));
-    time.append(el("small", latencyChange(c, a), "demo-note"));
+    time.append(el("small", latencyComparison(c, a), "demo-note"));
     const values = [name, run.count, cost, time, passCounts(c, a, run.count), timestamp];
     for (const [i, value] of values.entries()) {
       const td = el("td");
@@ -159,30 +177,27 @@ export function renderDemoHistory(root, rows, tabs, lever) {
   root.append(group);
 }
 
-export function renderDemoBoard(data, tabs, prefs, open) {
-  const names = data ? { ...tabs, [data.combined.lever]: {
-    title: "All applicable levers", modes: { [data.combined.mode]: "Support and invoices" },
-  } } : tabs;
-  const cards = data?.benchmarks || [];
-  const results = cards.map(item => item.result).filter(run =>
-    run && !verdict(run.summary, run.results_source, run.prices_verified));
-  const combined = data?.combined_result;
-  if (combined && !verdict(combined.summary, combined.results_source, combined.prices_verified)) results.push(combined);
-  $("demo-projection").replaceChildren(projection(results, names, prefs, true));
+export function renderDemoBoard(data, tabs, open) {
   const root = $("demo-cards");
-  const expanded = new Set([...root.querySelectorAll("details[open]")].map(node => node.dataset.lever));
-  root.replaceChildren(...cards.map((item, index) =>
-    card(item, names, index, data.history, expanded.has(item.lever), open)));
+  const previous = new Map([...root.children].map(node => [node.dataset.lever, node]));
+  const focused = document.activeElement?.closest(".demo-card")?.dataset.lever;
+  const cards = data.benchmarks.map((item, index) => card(item, tabs, index, data.history, previous.get(item.lever), open));
+  root.replaceChildren(...cards);
+  if (focused) cards.find(tile => tile.dataset.lever === focused)?.firstElementChild.focus({ preventScroll: true });
 }
 
-export function renderCombined(run, saved, config) {
+export function renderCombined(run, saved, config, prefs) {
   const progress = $("demo-progress"), workload = $("demo-workload"), root = $("demo-combined-result");
-  const count = run?.runCount || saved?.count || config?.requests.length;
-  const result = run?.done ? (run.kpis && { ...run, summary: run.kpis, results_source: run.recording_source })
-    : run ? null : saved;
+  const result = run ? (run.done && run.kpis && !run.error
+    ? { ...run, summary: run.kpis, results_source: run.recording_source } : null) : saved;
+  const projectionRoot = $("demo-projection");
+  if (!projectionRoot.firstChild || projectionRoot.summary !== result?.summary || projectionRoot.source !== result?.source) {
+    projectionRoot.summary = result?.summary;
+    projectionRoot.source = result?.source;
+    projectionRoot.replaceChildren(projection(result ? [result] : [], {}, prefs, true));
+  }
   workload.textContent = config ? `${config.support_count} support tickets + ${config.requests.length - config.support_count} invoices · same inputs in both lanes` : "";
-  const message = run?.error || (run ? `${run.results.length}/${2 * count} lane results · ${
-    run.done ? "complete" : run.reconnecting ? "reconnecting" : "streaming"}` : "");
+  const message = run?.error || comparisonProgress(run, "input").text;
   if (progress.textContent !== message) progress.textContent = message;
   root.replaceChildren();
   if (!result?.summary || run?.error) {
@@ -207,10 +222,11 @@ export function renderCombined(run, saved, config) {
   const evidence = `${support.cache_hits} answer-cache hits · ${num(support.tokens.cached)} cached support input tokens`
     + ` · ${num(support.tokens.cache_write)} written${mix ? ` · ${mix}` : ""}`;
   const handoffs = summary.cohorts.invoices.candidate.handoffs;
-  const label = verdict(summary, result.results_source || result.source, result.prices_verified);
+  const label = verdict(result);
   const takeaway = summary.signal?.keep ? "Lower cost per accepted outcome, with quality held in both groups."
     : "Cost per accepted outcome did not fall.";
   data.append(cohorts, el("p", label || takeaway, label ? "warn" : ""), el("p", evidence, "demo-note"));
+  showLatencyTradeoff(data, "combined", summary);
   if (handoffs) data.append(el("p", `${handoffs} ${handoffs === 1 ? "invoice needs" : "invoices need"} human review. See receipts for the blockers and required inputs.`, "warn"));
   data.append(el("p", "Measured together, not a sum of individual savings percentages.", "demo-note"));
   root.append(data);
