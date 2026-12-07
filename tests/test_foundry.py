@@ -194,19 +194,24 @@ async def test_response_cache_lanes_send_same_prompt_with_no_cache_key(cache_mod
         assert "reasoning" not in body
 
 
-async def test_combined_generation_preserves_named_agents_for_each_workload_and_lane():
+@pytest.mark.parametrize(("deployment", "small_agent"), [
+    (None, "support-lever-small"),
+    ("gpt-6-luna", "support-lever-luna"),
+])
+async def test_combined_generation_preserves_named_agents_for_each_workload_and_lane(deployment, small_agent):
     settings = Settings(azure_openai_base_url="https://example.openai.azure.com/openai/v1/",
-                        foundry_project_endpoint="https://example.services.ai.azure.com/api/projects/example")
+                        foundry_project_endpoint="https://example.services.ai.azure.com/api/projects/example",
+                        support_small_deployment=deployment)
     agents = catalog(settings)
     calls = [
         ("rc-01", "control", ANSWER_SCHEMA, "support-baseline"),
-        ("rc-01", "candidate", ANSWER_SCHEMA, "support-lever-luna"),
+        ("rc-01", "candidate", ANSWER_SCHEMA, small_agent),
         ("mr-03", "candidate", ANSWER_SCHEMA, "support-lever"),
         ("inv-03", "control", EXTRACT_SCHEMA, "invoice-baseline"),
         ("inv-03", "candidate", EXTRACT_SCHEMA, "invoice-lever"),
     ]
     expected = iter(agents[name] for _, _, _, name in calls)
-    assert agents["support-lever-luna"].deployment == "gpt-6-luna"
+    assert agents[small_agent].deployment == (deployment or "gpt-4.1-mini")
     assert agents["invoice-baseline"].deployment == agents["invoice-lever"].deployment == "gpt-4.1-mini"
 
     def respond(request):
@@ -231,7 +236,8 @@ async def test_combined_generation_preserves_named_agents_for_each_workload_and_
 async def test_foundry_router_sends_preview_controls_and_verifies_paid_selection(tmp_path):
     settings = Settings(azure_openai_base_url="https://example.openai.azure.com/openai/v1/",
                         foundry_endpoint="https://example.services.ai.azure.com",
-                        foundry_project_endpoint="https://example.services.ai.azure.com/api/projects/example")
+                        foundry_project_endpoint="https://example.services.ai.azure.com/api/projects/example",
+                        support_small_deployment="gpt-6-luna")
     spec = catalog(settings)["support-lever-router"]
     baseline = catalog(settings)["support-baseline"]
     prices = PriceBook.load(FIXTURES / "pricing.json")
@@ -321,8 +327,44 @@ async def test_foundry_router_sends_preview_controls_and_verifies_paid_selection
     assert len(posted) == 13
 
 
+async def test_legacy_site_is_ready_without_luna(tmp_path, monkeypatch):
+    monkeypatch.delenv("SUPPORT_SMALL_DEPLOYMENT", raising=False)
+    cfg = Settings(_env_file=None, foundry_mode="live", data_dir=tmp_path, demo_access_code="fixture-code",
+                   azure_openai_base_url="https://example.openai.azure.com/openai/v1/",
+                   foundry_endpoint="https://example.services.ai.azure.com",
+                   foundry_project_endpoint="https://example.services.ai.azure.com/api/projects/example")
+    assert cfg.live_problem() is None
+    agents = {spec.name: spec for spec in catalog(cfg).values()}
+    current = {"tokecon-support-baseline", "tokecon-support-lever", "tokecon-support-lever-small",
+               "tokecon-support-lever-router", "tokecon-invoice-baseline", "tokecon-invoice-lever"}
+    expected_deployments = {"gpt-4.1-mini", "gpt-6.1-sol", "model-router", "decision-1.1", "text-embedding-3-small"}
+
+    def respond(request):
+        name = request.url.path.rsplit("/", 1)[-1]
+        if name not in current:
+            return httpx.Response(404)
+        return httpx.Response(200, json={"name": name, "state": "enabled", "versions": {"latest": {
+            "status": "active", "version": "7", "definition": agents[name].definition(),
+        }}})
+
+    fake = FakeClient(cfg)
+
+    async def invoke(kind, deployment, body, ctx):
+        assert deployment in expected_deployments
+        if kind == "router":
+            assert ctx.lever == "status" and "extra_body" not in body
+        return await fake.invoke(kind, deployment, body, ctx)
+
+    async with mock_foundry(cfg, respond) as live:
+        monkeypatch.setattr(live, "invoke", invoke)
+        probe = StatusProbe(Demo(cfg, load_dataset(), PriceBook.load(cfg.pricing_path), live), None)
+        await probe.check()
+    assert probe.live_ready
+    assert set(probe.agents) == current and set(probe.deployments) == expected_deployments
+
+
 async def test_readiness_rejects_a_router_still_returning_mini(tmp_path):
-    cfg = Settings(foundry_mode="live", data_dir=tmp_path)
+    cfg = Settings(foundry_mode="live", data_dir=tmp_path, support_small_deployment="gpt-6-luna")
 
     class OldPool(FakeClient):
         async def invoke(self, kind, deployment, body, ctx):
@@ -340,17 +382,20 @@ async def test_readiness_rejects_a_router_still_returning_mini(tmp_path):
     assert "did not confirm the cost routing pool" in probe.detail
 
 
-@pytest.mark.parametrize(("tier", "confidence", "agent_key", "selected_model"), [
-    ("small", 0.98, "support-lever-luna", "gpt-6-luna-2026-09-22"),
-    ("small", 0.61, "support-lever", "gpt-6.1-sol-2026-09-29"),
-    ("frontier", 0.98, "support-lever", "gpt-6.1-sol-2026-09-29"),
-    ("small", 0.98, "support-lever-luna", "gpt-4.1-mini-2025-04-14"),
+@pytest.mark.parametrize(("deployment", "tier", "confidence", "agent_key", "selected_model"), [
+    ("custom-luna-alias", "small", 0.98, "support-lever-luna", "gpt-6-luna-2026-09-22"),
+    ("custom-luna-alias", "small", 0.61, "support-lever", "gpt-6.1-sol-2026-09-29"),
+    ("custom-luna-alias", "frontier", 0.98, "support-lever", "gpt-6.1-sol-2026-09-29"),
+    ("custom-luna-alias", "small", 0.98, "support-lever-luna", "gpt-4.1-mini-2025-04-14"),
+    (None, "small", 0.98, "support-lever-small", "gpt-4.1-mini-2025-04-14"),
 ])
-async def test_direct_routing_calls_decision_then_the_pinned_answer_agent(tier, confidence, agent_key, selected_model):
+async def test_direct_routing_calls_decision_then_the_pinned_answer_agent(
+    deployment, tier, confidence, agent_key, selected_model,
+):
     settings = Settings(azure_openai_base_url="https://example.openai.azure.com/openai/v1/",
                         foundry_endpoint="https://example.services.ai.azure.com",
                         foundry_project_endpoint="https://example.services.ai.azure.com/api/projects/example",
-                        support_small_deployment="custom-luna-alias")
+                        support_small_deployment=deployment)
     agents = catalog(settings)
     specs = iter((agents["support-baseline"], agents[agent_key]))
     bodies = []
@@ -370,7 +415,10 @@ async def test_direct_routing_calls_decision_then_the_pinned_answer_agent(tier, 
         assert sent["agent_reference"] == {"type": "agent_reference", "name": spec.name, "version": "7"}
         assert "Foundry-Features" not in request.headers and "routing_config" not in sent
         assert "prompt_cache_key" not in sent and "prompt_cache_breakpoint" not in json.dumps(sent["input"])
-        assert sent["prompt_cache_options"] == {"mode": "explicit"}
+        if agent_key == "support-lever-small" and spec.name == "tokecon-support-lever-small":
+            assert "prompt_cache_options" not in sent
+        else:
+            assert sent["prompt_cache_options"] == {"mode": "explicit"}
         bodies.append(sent["input"])
         return httpx.Response(200, json={
             "id": f"resp_{len(bodies)}", "model": settings.frontier_deployment if len(bodies) == 1 else selected_model,
@@ -385,8 +433,8 @@ async def test_direct_routing_calls_decision_then_the_pinned_answer_agent(tier, 
             ctx = CallContext("model_routing", DIRECT_ROUTING_MODE, lane, "subject")
             calls = CallSession(live, prices, ctx, None)
             if lane == "candidate":
-                if selected_model.startswith("gpt-4.1-mini"):
-                    with pytest.raises(ModelError, match="Expected GPT-6-Luna"):
+                if agent_key == "support-lever-luna" and selected_model.startswith("gpt-4.1-mini"):
+                    with pytest.raises(ModelError, match="Expected gpt-6-luna"):
                         await route(calls, settings, "Full policy corpus", question, "now", "ticket")
                     assert calls.calls[-1]["response_model"] == selected_model and calls.cost > 0
                     continue

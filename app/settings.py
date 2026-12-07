@@ -14,6 +14,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 ROOT = Path(__file__).resolve().parents[1]
 MAX_DOCUMENT_RETRIES = 2
 SUPPORT_SMALL_MODEL = "gpt-6-luna"
+LEGACY_SMALL_MODEL = "gpt-4.1-mini"
 
 
 def valid_project_endpoint(url: str) -> bool:
@@ -39,8 +40,8 @@ class Settings(BaseSettings):
         "https://cognitiveservices.azure.com/.default"
     )
     frontier_deployment: str = "gpt-6.1-sol"
-    small_deployment: str = "gpt-4.1-mini"
-    support_small_deployment: str = SUPPORT_SMALL_MODEL
+    small_deployment: str = LEGACY_SMALL_MODEL
+    support_small_deployment: str | None = Field(default=None, min_length=1)
     router_deployment: str = "model-router"
     decision_deployment: str = "decision-1.1"
     embedding_deployment: str = "text-embedding-3-small"
@@ -91,12 +92,23 @@ class Settings(BaseSettings):
         return self.replay_dir or self.data_dir / "replays"
 
     @property
+    def support_deployment(self) -> str:
+        return self.support_small_deployment or self.small_deployment
+
+    @property
+    def support_small_model(self) -> str:
+        return SUPPORT_SMALL_MODEL if self.support_small_deployment is not None else LEGACY_SMALL_MODEL
+
+    @property
     def deployments(self) -> dict[str, str]:
-        return {
+        deployments = {
             "frontier": self.frontier_deployment, "small": self.small_deployment,
             "router": self.router_deployment, "decision": self.decision_deployment,
-            "embedding": self.embedding_deployment, "support_small": self.support_small_deployment,
+            "embedding": self.embedding_deployment,
         }
+        if self.support_small_deployment is not None:
+            deployments["support_small"] = self.support_small_deployment
+        return deployments
 
     def live_problem(self) -> str | None:
         for field, url, suffixes, path in (

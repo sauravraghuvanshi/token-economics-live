@@ -69,10 +69,11 @@ try {
 ### 3. Publish the agents and app
 
 For a new environment, publish the agents before deploying the web package.
-Use the exact project endpoint and directory returned by Azure (the provision
-step also exports `FOUNDRY_PROJECT_ENDPOINT`):
+Use the configured Luna deployment name and the project endpoint and directory
+returned by Azure (the provision step also exports `FOUNDRY_PROJECT_ENDPOINT`):
 
 ```powershell
+$env:SUPPORT_SMALL_DEPLOYMENT = 'gpt-6-luna'
 python -m scripts.sync_agents --project-endpoint '<confirmed project endpoint>' --tenant-id '<directory ID>' --apply
 azd deploy web --no-prompt
 ```
@@ -90,19 +91,27 @@ directory, set `AZURE_TENANT_ID` to use an explicit Azure CLI credential.
 
 ### Upgrade an existing demo to GPT-6-Luna
 
+An existing app can deploy the new code before activating Luna. While
+`SUPPORT_SMALL_DEPLOYMENT` is unset in App Service, the support tier stays on
+the existing GPT-4.1-mini deployment and `tokecon-support-lever-small` agent.
+New Bicep environments configure Luna at provision time.
+
 1. In the existing Foundry account, confirm quota and deploy `gpt-6-luna`
-   version `2026-09-22` as Global Standard. Use `gpt-6-luna` as the deployment
-   name, or set `SUPPORT_SMALL_DEPLOYMENT` to the same alias in App Service
-   and in the publishing shell. Leave `SMALL_DEPLOYMENT` (invoices) unchanged.
+   version `2026-09-22` as Global Standard. Record the deployment name
+   (`gpt-6-luna`, or a custom alias). Leave `SMALL_DEPLOYMENT` unchanged.
 2. Add GPT-6-Luna to the existing Model Router subset and verify that GPT-6.1
    Sol remains in it. Keep the legacy Mini entry during rollout so the previous
    app still works. The new app restricts the cost pool to Luna even if Mini
    remains in the deployed subset. Do not reprovision the whole environment.
-3. Publish only the new `tokecon-support-lever-luna` Prompt Agent with
+3. Set `$env:SUPPORT_SMALL_DEPLOYMENT` to the deployment name in the
+   publishing shell only. Publish the new `tokecon-support-lever-luna` Prompt Agent with
    `python -m scripts.sync_agents --project-endpoint '<confirmed project endpoint>' --tenant-id '<directory ID>' --agent tokecon-support-lever-luna --apply`.
-   Then verify all six current agents without `--apply` before releasing the
-   web package. Leave the old small support agent intact for rollback.
-4. After the new web release is ready, run **Guided pools** and **Direct dispatch**
+   Then verify all six current agents without `--apply`. Leave the old
+   small support agent intact for rollback.
+4. After the app is on the new web release, set `SUPPORT_SMALL_DEPLOYMENT` in
+   App Service to the same deployment name. Confirm `/readyz` now reports
+   `support_small_model: gpt-6-luna`; an enabled but broken Luna configuration
+   fails readiness rather than silently using Mini. Run **Guided pools** and **Direct dispatch**
    while signed in. In the receipts, confirm GPT-6-Luna for routine questions
    and GPT-6.1 Sol for hard cases, then compare accepted answers and measured
    latency. The model change does not reset history. Existing routing and
@@ -212,9 +221,10 @@ Fake server with `--source fake --latency-rounds 10` and a separate report.
 Fake timings are fixtures, not Azure latency evidence.
 
 The app must return `ok` at `/healthz`. `/readyz` returns the Live workload
-version after all six deployments, six agents, and pricing are ready. It
-exercises the selected Luna model on the named direct and guided agents. Neither
-endpoint triggers inference. The signed-in `/api/status` provides details.
+version and configured small model after all required deployments, six agents,
+and pricing are ready. When Luna is enabled, readiness exercises its named
+direct and guided agents. Neither endpoint triggers inference. The signed-in
+`/api/status` provides details.
 Startup probes use managed identity and can take time after a fresh
 deployment or a role change. A code-authenticated refresh is limited to
 once per minute. A comparison waits for an in-flight probe to finish before
@@ -288,8 +298,8 @@ az rest --method get --url "https://management.azure.com${router}?api-version=20
     --query '{state:properties.provisioningState,models:properties.routing.models[].name}'
 ```
 
-Proceed when authorization has propagated and the router reports `Succeeded`
-with GPT-6-Luna and GPT-6.1 Sol in its pool. Then enable
+Before activating Luna, wait for the router to report `Succeeded`
+with GPT-6-Luna and GPT-6.1 Sol in its pool. To enable
 publishing and trigger a fresh run:
 
 ```powershell

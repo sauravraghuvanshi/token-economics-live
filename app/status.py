@@ -34,6 +34,8 @@ class StatusProbe:
         self.task = asyncio.create_task(self.check())
 
     async def check(self) -> None:
+        cfg = self.demo.settings
+
         async def probe(role: str, name: str) -> tuple[str, str, str]:
             if not name and role == "decision":
                 return ("Decision fallback", "ok", "")
@@ -47,8 +49,8 @@ class StatusProbe:
                                                                "instructions": "Does the state say OK?"}}}
             elif kind == "embedding":
                 body = {"input": ["ok"]}
-            elif role in {"support_small", "router"} or (
-                role == "frontier" and self.demo.settings.prompt_cache_reasoning_effort == "low"
+            elif role == "support_small" or (role == "router" and cfg.support_small_deployment is not None) or (
+                role == "frontier" and cfg.prompt_cache_reasoning_effort == "low"
             ):
                 lever, mode, lane = {
                     "support_small": ("model_routing", "small_all", "candidate"),
@@ -59,18 +61,18 @@ class StatusProbe:
                 body = {"messages": [{"role": "user", "content": 'Return "OK", no policy IDs and decision "inform".'}],
                         "response_format": ANSWER_SCHEMA}
                 if role == "router":
-                    body["extra_body"] = router_controls("cost")
-                elif role == "support_small" and self.demo.settings.prompt_cache_mode == "explicit":
+                    body["extra_body"] = router_controls(cfg, "cost")
+                elif role == "support_small" and cfg.prompt_cache_mode == "explicit":
                     body["extra_body"] = {"prompt_cache_options": {"mode": "explicit"}}
             else:
                 body = {"messages": [{"role": "user", "content": "Reply OK."}], "max_completion_tokens": 16}
             try:
                 reply = await calls.invoke(kind, name, body, context=agent_context)
                 self.demo.missing.update(m for c in calls.calls for m in c.get("missing_prices", []))
-                if role == "router":
-                    confirm_router_selection(reply, "cost")
+                if role == "router" and agent_context is not None:
+                    confirm_router_selection(cfg, reply, "cost")
                 elif role == "support_small":
-                    confirm_support_small(reply)
+                    confirm_support_small(cfg, reply)
                 if agent_context is not None and parse_answer(reply.result) is None:
                     raise ModelError("The Foundry agent did not complete its readiness response.")
                 calls.report(None)
@@ -87,7 +89,7 @@ class StatusProbe:
                 return (spec.name, "error", str(error))
 
         model = self.demo.client
-        deployment_checks = [probe(role, name) for role, name in self.demo.settings.deployments.items()]
+        deployment_checks = [probe(role, name) for role, name in cfg.deployments.items()]
         agent_checks = [verify(model, spec) for spec in model.agents.values()] if isinstance(model, LiveClient) else []
         results = await asyncio.gather(*deployment_checks, *agent_checks)
         self.checked = time.monotonic()

@@ -13,7 +13,6 @@ from app.dataset import DIRECT_ROUTING_MODE
 from app.guards import save_json
 from app.levers.model_routing import model_family
 from app.presenter import BENCHMARK_MODES
-from app.settings import SUPPORT_SMALL_MODEL
 
 
 def sign_in(browser: Browser, base_url: str) -> list[Cookie]:
@@ -166,7 +165,7 @@ def verify_invoice_handoffs(page: Page, mode: str, count: int) -> None:
         expect(opener).to_be_focused()
 
 
-def verify_fake_mode(page: Page, title: str, mode: str, count: int, code: str | None) -> None:
+def verify_fake_mode(page: Page, title: str, mode: str, count: int, code: str | None, support_small_model: str) -> None:
     open_mode(page, title, mode)
     start_run(page, count, code, inputs="documents" if title == "Attempts & kill switch" else "requests")
     expect(page.locator("#status")).to_have_text("FAKE DATA")
@@ -178,7 +177,7 @@ def verify_fake_mode(page: Page, title: str, mode: str, count: int, code: str | 
         expect(candidate("pc-01").get_by_text(re.compile(r"\d written"))).to_be_visible()
         expect(candidate("pc-02").get_by_text(re.compile(r"\d cached"))).to_be_visible()
     elif mode == "foundry_router":
-        expect(candidate("mr-01").locator(".receipt-model")).to_have_text("gpt-6-luna")
+        expect(candidate("mr-01").locator(".receipt-model")).to_have_text(support_small_model)
         expect(candidate("mr-03").locator(".receipt-model")).to_have_text("gpt-6.1-sol")
         expect(candidate("mr-01").get_by_text("Routing fee", exact=False)).to_be_visible()
         expect(candidate("mr-01").get_by_text("Low-cost pool", exact=False)).to_be_visible()
@@ -186,7 +185,7 @@ def verify_fake_mode(page: Page, title: str, mode: str, count: int, code: str | 
         expect(page.locator("#kpis").get_by_text("2 models", exact=True)).to_be_visible()
         expect(page.locator("#readout")).to_contain_text("Input-cache reads: 0 → 0; writes: 0 → 0.")
     elif mode in {"decision_router", DIRECT_ROUTING_MODE}:
-        expect(candidate("mr-01").locator(".receipt-model")).to_have_text("gpt-6-luna")
+        expect(candidate("mr-01").locator(".receipt-model")).to_have_text(support_small_model)
         expect(candidate("mr-03").locator(".receipt-model")).to_have_text("gpt-6.1-sol")
         expect(candidate("mr-01").get_by_text("small recommendation", exact=False)).to_be_visible()
         expect(candidate("mr-03").get_by_text("frontier recommendation", exact=False)).to_be_visible()
@@ -195,7 +194,7 @@ def verify_fake_mode(page: Page, title: str, mode: str, count: int, code: str | 
             expect(page.locator("#readout")).to_contain_text("Input-cache reads: 0 → 0; writes: 0 → 0.")
             expect(candidate("mr-01").get_by_text("Routing fee", exact=False)).to_have_count(0)
     elif mode == "small_all":
-        expect(candidate("mr-03").locator(".receipt-model")).to_have_text("gpt-6-luna")
+        expect(candidate("mr-03").locator(".receipt-model")).to_have_text(support_small_model)
         expect(candidate("mr-03").get_by_text("✕ Miss", exact=True)).to_be_visible()
     elif mode == "fact_guarded":
         expect(page.locator("#readout")).to_contain_text("Input-cache reads: 0 → 0; writes: 0 → 0.")
@@ -597,7 +596,7 @@ def verify_live_or_offline(page: Page, config: dict, first: bool, code: str | No
 
 
 def latency_sample(page: Page, tab: dict, lever: str, mode: str, source: str,
-                   code: str | None, view: str, number: int) -> dict:
+                   code: str | None, view: str, number: int, support_small_model: str) -> dict:
     page.get_by_role("button", name=view, exact=True).click()
     select_experiment(page, tab["title"], mode)
     count = tab["max"]
@@ -639,10 +638,10 @@ def latency_sample(page: Page, tab: dict, lever: str, mode: str, source: str,
             expected_calls = ["decision", "chat"] if lane == "candidate" else ["chat"]
             if any([call["kind"] for call in row["calls"]] != expected_calls for row in rows):
                 problems.append(f"{lane}: the run did not dispatch directly to the answer agent.")
-            expected_models = {"small": SUPPORT_SMALL_MODEL, "frontier": "gpt-6.1-sol"}
+            expected_models = {"small": support_small_model, "frontier": "gpt-6.1-sol"}
             if any(model_family(row["lever_detail"].get("answer_model", "")) !=
                    expected_models.get(row["lever_detail"].get("tier")) for row in rows):
-                problems.append(f"{lane}: the routing receipt did not confirm the Luna or Sol model for its tier.")
+                problems.append(f"{lane}: the routing receipt did not confirm the configured model for its tier.")
         if source == "live" and any(
             not call.get("raw_usage") or call["cost_usd"] is None
             or (call["kind"] in {"chat", "router"}
@@ -695,9 +694,10 @@ def verify_latency_matrix(page: Page, config: dict, code: str | None, rounds: in
     if build is not None:
         assert build.ok and build.json().get("commit"), "Could not identify the running hosted release."
     identity = {"source": config["mode"], "site": page.url, "workload_version": config["workload_version"],
+                "support_small_model": config["support_small_model"],
                 "commit": build.json()["commit"] if build is not None else None}
     data = json.loads(report.read_text(encoding="utf-8")) if report.exists() else {**identity, "runs": []}
-    assert all(data[key] == value for key, value in identity.items()), "Use a new report for a different app release."
+    assert all(data.get(key) == value for key, value in identity.items()), "Use a new report for a different release or model."
     runs = data["runs"]
     existing = {(r["round"], r["lever"], r["view"]) for r in runs}
     assert len(existing) == len(runs) == len({r["run_id"] for r in runs}), "Duplicate latency samples."
@@ -706,7 +706,8 @@ def verify_latency_matrix(page: Page, config: dict, code: str | None, rounds: in
             for view in ("Demo Mode", "Self-Drive Mode"):
                 if (number, lever, view) in existing:
                     continue
-                row = latency_sample(page, config["tabs"][lever], lever, mode, config["mode"], code, view, number)
+                row = latency_sample(page, config["tabs"][lever], lever, mode, config["mode"], code, view, number,
+                                     config["support_small_model"])
                 runs.append(row)
                 save_json(report, data)
                 c, a = (row.get(lane, {}).get("avg_latency_ms") for lane in ("control", "candidate"))
@@ -801,7 +802,7 @@ def main() -> None:
                 verify_unpaired_progress(page)
             for tab in config["tabs"].values():
                 for mode in tab["modes"]:
-                    verify_fake_mode(page, tab["title"], mode, tab["max"], code)
+                    verify_fake_mode(page, tab["title"], mode, tab["max"], code, config["support_small_model"])
 
             open_mode(page, "Attempts & kill switch", "guardrails")
             expect(page.locator("#mode option:checked")).to_have_text("Three-attempt guardrail")

@@ -202,7 +202,8 @@ class LiveClient:
         if kind in {"chat", "router"}:
             schema = body.get("response_format", {}).get("json_schema", {}).get("name")
             if ctx.lane in {"control", "candidate"} and schema != "invoice_review":
-                keys = lane_keys("retry_killswitch" if schema == "invoice" else ctx.lever, ctx.mode)[ctx.lane]
+                lever = "retry_killswitch" if schema == "invoice" else ctx.lever
+                keys = lane_keys(self.settings, lever, ctx.mode)[ctx.lane]
                 matching = [self.agents[key] for key in keys if self.agents[key].deployment == deployment]
                 if len(matching) != 1 or matching[0].schema != body.get("response_format"):
                     raise ModelError("There is no matching Foundry agent for this lane and model.")

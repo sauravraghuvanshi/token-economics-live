@@ -45,7 +45,7 @@ def decode(text):
 @pytest.fixture
 def api(tmp_path):
     settings = Settings(foundry_mode="fake", data_dir=tmp_path, demo_access_code="fixture-code",
-                        tight_kill_switch_usd=Decimal("0.0007"))
+                        tight_kill_switch_usd=Decimal("0.0007"), support_small_deployment="gpt-6-luna")
     with TestClient(create_app(settings)) as client:
         yield client
 
@@ -289,10 +289,12 @@ def test_access_single_active_resume_and_follow_up(api):
     assert api.post("/api/cache/clear", headers={"X-Demo-Code": "fixture-code"}).json()["cleared"]
 
 
-def test_public_readiness_uses_only_the_cached_live_verdict(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("deployment", "family"), [(None, "gpt-4.1-mini"), ("gpt-6-luna", "gpt-6-luna")])
+def test_public_readiness_uses_only_the_cached_live_verdict(tmp_path, monkeypatch, deployment, family):
     probes = []
     monkeypatch.setattr(StatusProbe, "refresh", lambda probe: probes.append(probe))
     settings = Settings(foundry_mode="live", data_dir=tmp_path, demo_access_code="fixture-code",
+                        support_small_deployment=deployment,
                         foundry_endpoint="https://fixture.services.ai.azure.com",
                         foundry_project_endpoint="https://fixture.services.ai.azure.com/api/projects/demo",
                         azure_openai_base_url="https://fixture.openai.azure.com/openai/v1/")
@@ -305,7 +307,7 @@ def test_public_readiness_uses_only_the_cached_live_verdict(tmp_path, monkeypatc
         probe.agents = dict.fromkeys((agent.name for agent in catalog(settings).values()), "ok")
         response = client.get("/readyz")
         assert response.status_code == 200
-        assert response.json() == {"mode": "live", "workload_version": WORKLOAD_VERSION}
+        assert response.json() == {"mode": "live", "workload_version": WORKLOAD_VERSION, "support_small_model": family}
 
         agent = next(iter(probe.agents))
         probe.agents[agent] = "error"
@@ -415,7 +417,7 @@ def test_stop_blocks_future_baseline_retries_without_replacing_evidence(tmp_path
     (COMBINED_LEVER, COMBINED_MODE, "rc-01", "control", "cached_tokens", False),
 ])
 def test_input_cache_meters_control_isolated_verdict(tmp_path, lever, mode, request_id, lane, meter, comparable):
-    settings = Settings(foundry_mode="fake", data_dir=tmp_path)
+    settings = Settings(foundry_mode="fake", data_dir=tmp_path, support_small_deployment="gpt-6-luna")
 
     class LeakyProvider(FakeClient):
         async def invoke(self, kind, deployment, body, ctx):

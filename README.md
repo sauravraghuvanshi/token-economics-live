@@ -92,7 +92,7 @@ change the Scoreboard. Combined Replay is enabled only when a recording exists.
 | Experiment | Without the lever | With the lever | What to watch |
 |---|---|---|---|
 | Prompt caching | The question comes before the shared policies, so the leading text changes. | Put the shared policies first so the model can reuse the stable prefix. Every answer is still generated. | Watch cache reads and writes while asking about invoice reissues, audit logs, and seats. |
-| Model routing | Send every question to GPT-6.1 Sol. | Send confident routine questions to GPT-6-Luna and hard or uncertain questions to GPT-6.1 Sol. | Compare a billing-date question with a multi-part service-credit calculation. Inspect the model that actually answered and the cost of choosing it. |
+| Model routing | Send every question to GPT-6.1 Sol. | Send confident routine questions to the configured small model and hard or uncertain questions to GPT-6.1 Sol. | Compare a billing-date question with a multi-part service-credit calculation. Inspect the model that actually answered and the cost of choosing it. |
 | Response caching | Generate each answer from scratch. | Replay a saved answer only when the topic and relevant facts match. Grade it again against the new question. | A reworded card refund can reuse an answer; an account-credit refund cannot. **Naive similarity** shows what goes wrong when wording alone decides. |
 | Attempts & kill switch | Allow up to six attempts per invoice, even if the FX error repeats. | The **Three-attempt guardrail** allows up to three attempts per invoice, or fewer if the token budget is reached. The handoff shows the blocker and input needed. | Contrast a recoverable OCR error with a simulated currency outage. **Stop extra baseline attempts** lets the current attempt finish and keeps the lever lane running. |
 
@@ -177,8 +177,10 @@ answer call. A response-cache hit skips the answer agent entirely.
 | Support | `tokecon-support-baseline` | `tokecon-support-lever`, `tokecon-support-lever-luna`, `tokecon-support-lever-router` |
 | Invoices | `tokecon-invoice-baseline` | `tokecon-invoice-lever` |
 
-GPT-6-Luna replaces GPT-4.1-mini only in the support routing tier. Invoice
-extraction keeps GPT-4.1-mini. Replays retain the models that originally ran.
+Setting `SUPPORT_SMALL_DEPLOYMENT` activates GPT-6-Luna for support routing.
+Existing hosts without that setting use GPT-4.1-mini through
+`tokecon-support-lever-small`. Invoice extraction keeps GPT-4.1-mini in both
+setups. Replays retain the models that originally ran.
 
 ## Technology
 
@@ -201,7 +203,7 @@ mobile. These checks do not call Foundry.
 
 When enabled, a successful push or manual run against current `main` publishes
 the tested ZIP to the existing App Service. The job verifies the deployed
-commit, health, six model deployments, six agents, and pricing readiness.
+commit, health, configured model deployments, six agents, and pricing readiness.
 GitHub uses a branch-scoped OIDC credential and an app-scoped managed identity;
 the workflow doesn't need a publish profile, client secret, or demo access
 code. Public liveness, readiness, and build checks let releases verify a

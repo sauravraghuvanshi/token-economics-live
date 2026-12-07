@@ -227,7 +227,7 @@ token-economics-live/
 | `FOUNDRY_ENDPOINT` | Yes | `https://<resource>.services.ai.azure.com` | Resource root for the decision API |
 | `AZURE_TOKEN_SCOPE` | No | `https://cognitiveservices.azure.com/.default` | Token scope for both clients |
 | `FRONTIER_DEPLOYMENT` | Yes | `gpt-6.1-sol` | Section 5.2 |
-| `SUPPORT_SMALL_DEPLOYMENT` | Yes | `gpt-6-luna` | Direct routine support and Small-only |
+| `SUPPORT_SMALL_DEPLOYMENT` | To enable Luna | `gpt-6-luna` | Activate GPT-6-Luna for the small support tier. Unset on an existing host retains GPT-4.1-mini. |
 | `SMALL_DEPLOYMENT` | Yes | `gpt-4.1-mini` | Invoice extraction and fallback review |
 | `ROUTER_DEPLOYMENT` | Yes | `model-router` | Section 5.2 |
 | `DECISION_DEPLOYMENT` | Yes | `decision-1.1` | Section 5.2 |

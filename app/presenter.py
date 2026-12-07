@@ -25,7 +25,7 @@ HISTORY_LIMIT_PER_LEVER = 5
 def benchmark_keys(cfg: Settings, prices: PriceBook) -> dict[str, str]:
     deployments = cfg.deployments
     price_data = prices.model_dump(mode="json")
-    # Preserve the pre-Luna signature for levers that do not use the support tier.
+    # Legacy support and levers independent of Luna keep the pre-Luna signature.
     basis = {
         "version": WORKLOAD_VERSION,
         "deployments": {role: deployment for role, deployment in deployments.items() if role != "support_small"},
@@ -38,8 +38,9 @@ def benchmark_keys(cfg: Settings, prices: PriceBook) -> dict[str, str]:
         "tight_cap": str(cfg.tight_kill_switch_usd), "similarity_min": cfg.naive_similarity_threshold,
     }
     common = hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
-    routing = hashlib.sha256(json.dumps({**basis, "deployments": deployments, "prices": price_data},
-                                        sort_keys=True).encode()).hexdigest()
+    routing = (common if cfg.support_small_deployment is None else
+               hashlib.sha256(json.dumps({**basis, "deployments": deployments, "prices": price_data},
+                                         sort_keys=True).encode()).hexdigest())
     return {
         **dict.fromkeys(BENCHMARK_MODES, common),
         "prompt_caching": f"{common}:reasoning-low" if cfg.prompt_cache_reasoning_effort == "low" else common,

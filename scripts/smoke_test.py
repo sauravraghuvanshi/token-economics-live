@@ -35,7 +35,8 @@ def events(client, run_id):
                 yield name, json.loads(line[6:])
 
 
-def validate_run(client, lever, mode, count, source, check_stories, safety_checks, agents=None, safety_ceiling=6):
+def validate_run(client, lever, mode, count, source, check_stories, safety_checks, agents=None, safety_ceiling=6,
+                 *, support_small_model=SUPPORT_SMALL_MODEL):
     begin = time.monotonic()
     start = client.post("/api/runs", json={"lever": lever, "mode": mode, "count": count})
     start.raise_for_status()
@@ -166,7 +167,7 @@ def validate_run(client, lever, mode, count, source, check_stories, safety_check
             for row in rows:
                 tier = row["lever_detail"].get("tier")
                 model = row["lever_detail"].get("answer_model", "")
-                expected_family = {"small": SUPPORT_SMALL_MODEL, "frontier": "gpt-6.1-sol"}.get(tier)
+                expected_family = {"small": support_small_model, "frontier": "gpt-6.1-sol"}.get(tier)
                 if expected_family is None or model_family(model) != expected_family:
                     failures.append(f"{row['request_id']} {row['lane']}: expected {expected_family}, got {model!r}.")
         if mode in {"default", "foundry_router", "decision_router", DIRECT_ROUTING_MODE, "fact_guarded"}:
@@ -279,14 +280,18 @@ def main():
         config = client.get("/api/config").raise_for_status().json()
         if config.get("workload_version") != WORKLOAD_VERSION:
             raise SystemExit("The app is not serving the expected workload release.")
-        expected = set(config["deployments"].values())
-        expected_agents = {spec.name for spec in catalog(Settings()).values()}
+        deployments = config["deployments"]
+        expected = set(deployments.values())
+        settings = Settings(support_small_deployment=deployments.get("support_small"))
+        expected_agents = {spec.name for spec in catalog(settings).values()}
+        if config["support_small_model"] != settings.support_small_model:
+            raise SystemExit("The app reports an unexpected family for the small support model.")
         if opts.source == "live" and (
-            len(expected) != 6 or set(status["deployments"]) != expected
+            len(expected) != len(settings.deployments) or set(status["deployments"]) != expected
             or set(status.get("agents", {})) != expected_agents
             or not status["prices_verified"] or status["missing_prices"]
         ):
-            raise SystemExit("Live smoke requires six responding deployments, six active agents and verified prices.")
+            raise SystemExit("Live smoke requires all configured deployments, six active agents and verified prices.")
         expected_modes = {"default", "foundry_router", "decision_router", DIRECT_ROUTING_MODE, "small_all",
                           "fact_guarded", "naive", "guardrails", "no_retries", "tight"}
         configured_modes = {mode for tab in config["tabs"].values() for mode in tab["modes"]}
@@ -299,7 +304,8 @@ def main():
                         continue
                     count = tab["max" if opts.max_counts else "default"]
                     result = validate_run(client, lever, mode, count, opts.source, opts.assert_stories, True,
-                                          tab.get("agents", {}).get(mode), config["retry_attempts"]["control"])
+                                          tab.get("agents", {}).get(mode), config["retry_attempts"]["control"],
+                                          support_small_model=settings.support_small_model)
                     result["round"] = i + 1
                     if opts.verify_replays and not result["failures"]:
                         replay = client.post(f"/api/replays/{lever}/{mode}", params={"speed": 2})

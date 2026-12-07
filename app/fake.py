@@ -7,7 +7,7 @@ from typing import Any
 
 from .dataset import COMBINED_LEVER
 from .foundry import CallContext, Reply
-from .settings import ROOT, SUPPORT_SMALL_MODEL, Settings
+from .settings import LEGACY_SMALL_MODEL, ROOT, Settings
 
 FIXTURES = ROOT / "tests" / "fixtures"
 
@@ -24,8 +24,8 @@ class FakeClient:
     async def invoke(self, kind: str, deployment: str, body: dict[str, Any], ctx: CallContext) -> Reply:
         await asyncio.sleep(0.011 if ctx.lane == "control" else 0.007)
         model = {
-            self.settings.small_deployment: "gpt-4.1-mini",
-            self.settings.support_small_deployment: SUPPORT_SMALL_MODEL,
+            self.settings.small_deployment: LEGACY_SMALL_MODEL,
+            self.settings.support_deployment: self.settings.support_small_model,
         }.get(deployment, "gpt-6.1-sol")
         request = ctx.request_id
         if kind == "embedding":
@@ -45,7 +45,7 @@ class FakeClient:
         routing = body.get("extra_body", {}).get("routing_config")
         if kind == "router" and routing:
             model = routing["models"][-1]
-        small = model == SUPPORT_SMALL_MODEL
+        small = model == self.settings.support_small_model
         if schema == "invoice":
             fixture = self.invoices[request]
             value = fixture["corrected"] if ctx.attempt > 1 and fixture.get("corrected") else fixture["first"]

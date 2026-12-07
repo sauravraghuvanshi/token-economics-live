@@ -51,16 +51,16 @@ export const experiments = {
     ],
   },
   direct_router: {
-    change: "Classify once, then call the selected Foundry agent directly: GPT-6-Luna for confident routine requests, GPT-6.1 Sol for hard or uncertain ones. There is no second model-router step.",
+    change: "Classify once, then call the selected Foundry agent directly: the small model for confident routine requests, GPT-6.1 Sol for hard or uncertain ones. There is no second model-router step.",
     watch: "Inspect both the Decision and answer calls. Compare their full elapsed time and check zero input-cache reads and writes.",
     steps: [
-      "Send only the question to Decision. Choose GPT-6-Luna only when the small recommendation meets the confidence threshold.",
-      "Call the selected version-pinned agent directly with the full policies. Put unique ticket text first in both lanes and disable input caching on both supported deployments.",
+      "Send only the question to Decision. Choose the small model only when the recommendation meets the confidence threshold.",
+      "Call the selected version-pinned agent directly with the full policies. Put unique ticket text first in both lanes and disable input caching where the model supports it.",
       "Include classification and answer time and cost. Withhold the verdict if either lane reports input-cache reads or writes.",
     ],
   },
   foundry_router: {
-    change: "Classify the question, then use Foundry Model Router to send confident routine cases to GPT-6-Luna and hard or uncertain cases to GPT-6.1 Sol.",
+    change: "Classify the question, then use Foundry Model Router to send confident routine cases to the small model and hard or uncertain cases to GPT-6.1 Sol.",
     watch: "Check for zero cache reads in both lanes. The router can still write to cache; those charges count against routing.",
     steps: [
       "Keep the full policies and grading rules. Put the unique ticket and question before the shared policies. Disable prompt caching only on the direct baseline, where supported.",
@@ -69,7 +69,7 @@ export const experiments = {
     ],
   },
   decision_router: {
-    change: "The app classifies the question before attaching policies. Only a confident small-model choice goes to GPT-6-Luna.",
+    change: "The app classifies the question before attaching policies. Only a confident small-model choice takes the cheaper route.",
     watch: "Check the selected tier, confidence and decision cost. Low confidence or a hard question goes to the frontier model.",
     steps: [
       "Send only the question to the Decision service. Ask if it needs the small or frontier tier.",
@@ -79,7 +79,7 @@ export const experiments = {
   },
   small_all: {
     counterexample: true,
-    change: "Send every question to GPT-6-Luna, including questions that combine policies. No classifier or router is used.",
+    change: "Send every question to the small model, including questions that combine policies. No classifier or router is used.",
     watch: "This tests whether the cheapest route is enough. Compare passes as well as price; a quality drop is not guaranteed.",
     steps: [
       "Keep the workload, full policy prompt and grading rules the same.",

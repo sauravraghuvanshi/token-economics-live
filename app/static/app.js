@@ -202,6 +202,9 @@ function brief() {
     if (lane === "control" && state.lever === "retry_killswitch") {
       text += ` Baseline ceiling: ${state.config.retry_attempts.control} attempts per invoice.`;
     }
+    if (lane === "candidate" && state.lever === "model_routing" && !replayView() && current().source !== "replay") {
+      text += ` Configured small model: ${state.config.support_small_model}.`;
+    }
     if (lane === "control" && state.lever === "response_cache" && state.config.prompt_cache_mode === "auto") {
       text = "Generate every answer from scratch. This deployment can still cache input tokens; check the reported usage.";
     }

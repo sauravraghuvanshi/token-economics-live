@@ -151,7 +151,8 @@ def create_app(config: Settings | None = None, client: ModelClient | None = None
         probe: StatusProbe | None = request.app.state.probe
         if probe is None or not probe.live_ready:
             raise HTTPException(503, "Live deployment is not ready.")
-        return {"mode": "live", "workload_version": WORKLOAD_VERSION}
+        return {"mode": "live", "workload_version": WORKLOAD_VERSION,
+                "support_small_model": probe.demo.settings.support_small_model}
 
     @api.get("/api/status")
     async def status(request: Request, code: AccessHeader = None) -> dict[str, Any]:
@@ -182,13 +183,13 @@ def create_app(config: Settings | None = None, client: ModelClient | None = None
             )
             tabs[key] = {**tab, "modes": modes, "requests": workloads,
                          "agents": {mode: {lane: [agents[k].name for k in keys]
-                                           for lane, keys in lane_keys(key, mode).items()}
+                                           for lane, keys in lane_keys(cfg, key, mode).items()}
                                     for mode in modes} if agents else {},
                          "recordings": [mode for mode in modes if demo.recordings.read(key, mode)],
                          "default": 3 if invoice else cfg.default_request_count,
                          "min": 3 if invoice else cfg.min_request_count, "max": 6 if invoice else cfg.max_request_count}
         return {"tabs": tabs, "mode": cfg.source, "workload_version": WORKLOAD_VERSION,
-                "deployments": cfg.deployments,
+                "deployments": cfg.deployments, "support_small_model": cfg.support_small_model,
                 "retry_attempts": {"control": cfg.safety_ceiling, "candidate": MAX_DOCUMENT_RETRIES + 1},
                 "access_code_required": cfg.source == "live" or cfg.access_code_configured,
                 "prompt_cache_mode": cfg.prompt_cache_mode, "pricing": demo.prices.model_dump(mode="json"),

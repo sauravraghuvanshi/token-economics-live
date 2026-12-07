@@ -58,6 +58,7 @@ jobs:
         shell: bash
         env:
           TIGHT_KILL_SWITCH_USD: '0.0007'
+          SUPPORT_SMALL_DEPLOYMENT: gpt-6-luna
         run: |
           package="$RUNNER_TEMP/tokecon-package"
           reports="$RUNNER_TEMP/tokecon-smoke"
@@ -168,10 +169,12 @@ jobs:
             if [[ "$(curl -fsS --max-time 10 "$SITE_URL/healthz")" == ok ]] &&
                 curl -fsS --max-time 10 "$SITE_URL/static/build.json?revision=$GITHUB_SHA" |
                   jq -e --arg sha "$GITHUB_SHA" '.commit == $sha' >/dev/null &&
-                curl -fsS --max-time 10 "$SITE_URL/readyz" |
-                  jq -e --arg version "$WORKLOAD_VERSION" '.workload_version == $version and .mode == "live"' >/dev/null; then
-              printf '[%s](%s) is live with verified prices, six deployments, and six agents.\n' \
-                "$WORKLOAD_VERSION" "$SITE_URL" >> "$GITHUB_STEP_SUMMARY"
+                ready="$(curl -fsS --max-time 10 "$SITE_URL/readyz")" &&
+                jq -e --arg version "$WORKLOAD_VERSION" \
+                  '.workload_version == $version and .mode == "live" and
+                  (.support_small_model | IN("gpt-4.1-mini", "gpt-6-luna"))' <<<"$ready" >/dev/null; then
+              printf '[%s](%s) is live with verified prices, deployments, and agents. Small support model: `%s`.\n' \
+                "$WORKLOAD_VERSION" "$SITE_URL" "$(jq -r .support_small_model <<<"$ready")" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             sleep 10

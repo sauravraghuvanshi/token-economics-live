@@ -186,16 +186,18 @@ def test_low_reasoning_restarts_only_the_prompt_caching_benchmark(tmp_path):
 
 
 def test_luna_cutover_preserves_history_and_nonrouting_headlines(tmp_path):
-    cfg = Settings(foundry_mode="live", data_dir=tmp_path)
+    cfg = Settings(foundry_mode="live", data_dir=tmp_path, support_small_deployment="gpt-6-luna")
     store = Recordings(cfg)
     prices = PriceBook.load(cfg.pricing_path)
     signatures = benchmark_keys(cfg, prices)
-    previous = signatures["response_cache"]
+    mini_signatures = benchmark_keys(Settings(support_small_deployment=None), prices)
+    previous = mini_signatures["model_routing"]
     base = {"started_at": "2026-12-07T10:00:00Z", "benchmark": previous}
     prompt = {**measurement(1), **base}
     mini = {**measurement(2), **base, "lever": "model_routing", "mode": DIRECT_ROUTING_MODE}
     for row in (prompt, mini):
         store.add_demo_run(row)
+    assert evidence(store, TABS, mini_signatures, 16)["benchmarks"][1]["result"] == mini
     combined = {**measurement(3), "schema": 1, "lever": COMBINED_LEVER, "mode": COMBINED_MODE,
                 "count": 16, "started_at": base["started_at"],
                 "events": [{"event": "run_started", "data": {"run_id": "mini-combined"}},
