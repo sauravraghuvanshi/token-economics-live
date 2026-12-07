@@ -7,7 +7,7 @@ from typing import Any
 
 from .dataset import COMBINED_LEVER
 from .foundry import CallContext, Reply
-from .settings import LEGACY_SMALL_MODEL, ROOT, Settings
+from .settings import FRONTIER_MODEL, ROOT, Settings
 
 FIXTURES = ROOT / "tests" / "fixtures"
 
@@ -23,10 +23,7 @@ class FakeClient:
 
     async def invoke(self, kind: str, deployment: str, body: dict[str, Any], ctx: CallContext) -> Reply:
         await asyncio.sleep(0.011 if ctx.lane == "control" else 0.007)
-        model = {
-            self.settings.small_deployment: LEGACY_SMALL_MODEL,
-            self.settings.support_deployment: self.settings.support_small_model,
-        }.get(deployment, "gpt-6.1-sol")
+        model = self.settings.support_small_model if deployment == self.settings.active_small_deployment else FRONTIER_MODEL
         request = ctx.request_id
         if kind == "embedding":
             vector = self.samples["vectors"].get(request, [0, 0, 0, 0, 0, 1])

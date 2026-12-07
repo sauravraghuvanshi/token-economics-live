@@ -3,7 +3,7 @@ from typing import Any
 from ..calls import CallSession
 from ..foundry import Reply
 from ..prompts import ANSWER_SCHEMA, support_prompt
-from ..settings import Settings
+from ..settings import FRONTIER_MODEL, Settings
 
 
 async def answer(
@@ -25,4 +25,6 @@ async def answer(
     body = {"messages": messages, "response_format": ANSWER_SCHEMA, "max_completion_tokens": 600}
     if extra:
         body["extra_body"] = extra
-    return await calls.invoke(kind, deployment or settings.frontier_deployment, body)
+    target = deployment or settings.frontier_deployment
+    expected = settings.support_small_model if target == settings.active_small_deployment else FRONTIER_MODEL
+    return await calls.invoke(kind, target, body, expected_model=expected if kind == "chat" else None)

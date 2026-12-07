@@ -85,7 +85,26 @@ The combined comparison runs the same support tickets and invoices in both
 lanes. It divides the total measured model spend (including classification and
 failed attempts) by accepted outcomes, and checks acceptance separately for
 support and invoices. It does not add the individual savings percentages or
-change the Scoreboard. Combined Replay is enabled only when a recording exists.
+replace any individual Scoreboard row. In **Self-Drive → Scoreboard → Power-user
+month**, select **All levers together** to project this batch's cost per accepted
+outcome. Check its source and timestamp: Replay uses a saved measurement; Fake
+uses synthetic data. If no comparable result is available, open **Demo Mode →
+Combined comparison** and run the full batch.
+
+## Which mode should I use?
+
+| Mode | Choose it when… |
+|---|---|
+| Policies first | Many requests share the same instructions and policies. Reuse input work without reusing the answer. |
+| Decision router · direct dispatch | You want to measure routing on fresh inputs. The ticket goes first; Decision sends confident routine questions straight to the small model and the rest to the frontier model. |
+| Foundry Model Router · guided pools | You want Foundry to enforce the model pool on fresh inputs. Decision picks the low-cost or quality pool; include classification, the router fee and any cache writes. |
+| Decision router · before policies | Your workload shares a policy prefix. Classify just the question, then give the chosen model the policies first; cached input can affect the result. |
+| Small model for all | You want to test whether a small model meets the quality bar on its own. No classifier, no escalation. |
+| Fact-guarded cache | Reworded questions have the same answer only when their facts match. Ambiguous questions bypass the cache. |
+| Naive similarity | You want to demonstrate a wrong hit. A paid embedding lookup can match similar wording even when the refund destination changes the answer. |
+| Three-attempt guardrail | A second reading could repair an invoice. Allow the first attempt plus up to two retries, subject to the token budget; hand off unresolved failures. |
+| Single attempt | You prefer human review to retrying. Hand off any first failure, including recoverable errors. |
+| Tight kill switch | Limiting spend matters more than recovery. Within the three-attempt maximum, stop after a failure on repeated evidence, the token budget or the spend cap. The paid attempt can cross the cap. |
 
 ## Example use cases
 
@@ -175,12 +194,15 @@ answer call. A response-cache hit skips the answer agent entirely.
 | Workload | Without the lever | With the lever |
 |---|---|---|
 | Support | `tokecon-support-baseline` | `tokecon-support-lever`, `tokecon-support-lever-luna`, `tokecon-support-lever-router` |
-| Invoices | `tokecon-invoice-baseline` | `tokecon-invoice-lever` |
+| Invoices | `tokecon-invoice-baseline-luna` | `tokecon-invoice-lever-luna` |
 
-Setting `SUPPORT_SMALL_DEPLOYMENT` activates GPT-6-Luna for support routing.
-Existing hosts without that setting use GPT-4.1-mini through
-`tokecon-support-lever-small`. Invoice extraction keeps GPT-4.1-mini in both
-setups. Replays retain the models that originally ran.
+GPT-6-Luna is the default small model for routine support, both invoice lanes,
+their retries, and the optional model reviewer. They use **one** deployment;
+hard support questions still go to GPT-6.1 Sol. A pre-upgrade host explicitly
+configured for Mini stays on Mini until the [cutover](docs/operator-guide.md#upgrade-an-existing-demo-to-gpt-6-luna).
+Check `/readyz`: both `support_small_model` and `invoice_model` must say
+`gpt-6-luna`. Inspect shows what Foundry actually returned. Old receipts and
+their prices are never relabeled.
 
 ## Technology
 
@@ -220,7 +242,7 @@ Set-Location token-economics-live
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 $env:FOUNDRY_MODE = 'fake'
-$env:TIGHT_KILL_SWITCH_USD = '0.0007'
+$env:TIGHT_KILL_SWITCH_USD = '0.00020' # Synthetic Luna invoice fixture; calibrate Live separately.
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 

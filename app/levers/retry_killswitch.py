@@ -272,11 +272,11 @@ async def document(
             instructions += "\n\n" + RETRY.format(
                 errors=", ".join(errors), previous=previous.model_dump_json(exclude={"notes"}) if previous else "null")
             evidence = retry_evidence(previous, errors, amounts)
-        result = await calls.invoke("chat", cfg.small_deployment, {
+        result = await calls.invoke("chat", cfg.active_small_deployment, {
             "messages": [{"role": "system", "content": instructions},
                          {"role": "user", "content": invoice.ocr_text + evidence}],
             "response_format": EXTRACT_SCHEMA, "max_completion_tokens": 700,
-        }, context=ctx)
+        }, context=ctx, expected_model=cfg.support_small_model)
         reconciliation, subtotal_source = None, None
         try:
             output = Extraction.model_validate_json(str(result.result))
@@ -303,11 +303,11 @@ async def document(
                 except (KeyError, TypeError):
                     raise ModelError("Decision reviewer did not return a noul probability.") from None
             else:
-                review = await calls.invoke("chat", cfg.small_deployment, {
+                review = await calls.invoke("chat", cfg.active_small_deployment, {
                     "messages": [{"role": "system", "content": REVIEW["instructions"]},
                                  {"role": "user", "content": json.dumps(state)}],
                     "response_format": REVIEW_SCHEMA, "max_completion_tokens": 40,
-                }, context=ctx)
+                }, context=ctx, expected_model=cfg.support_small_model)
                 try:
                     review_score = 1.0 if json.loads(review.result)["accepted"] == "yes" else 0.0
                 except (KeyError, TypeError, json.JSONDecodeError):

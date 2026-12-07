@@ -13,8 +13,7 @@ import httpx
 
 from app.agents import catalog
 from app.dataset import DIRECT_ROUTING_MODE, WORKLOAD_VERSION, load_dataset
-from app.levers.model_routing import model_family
-from app.settings import SUPPORT_SMALL_MODEL, Settings
+from app.settings import SUPPORT_SMALL_MODEL, Settings, model_family
 
 MODEL_KINDS = {"chat", "router", "embedding", "decision"}
 INVOICES = {row.id: row.expected for row in load_dataset().invoices}
@@ -75,6 +74,11 @@ def validate_run(client, lever, mode, count, source, check_stories, safety_check
             failures.append(f"{row['request_id']} {row['lane']}: row cost does not match calls.")
         elif any(value != sum(c["usage"][key] for c in row["calls"]) for key, value in row["totals"]["tokens"].items()):
             failures.append(f"{row['request_id']} {row['lane']}: row tokens do not match call usage.")
+        if lever == "retry_killswitch" and any(
+            model_family(call.get("response_model") or "") != support_small_model for call in row["calls"]
+            if call["kind"] == "chat"
+        ):
+            failures.append(f"{row['request_id']} {row['lane']}: invoice receipt did not confirm {support_small_model}.")
         if source == "live":
             for call in row["calls"]:
                 if call["kind"] not in {"chat", "router"}:
@@ -282,10 +286,10 @@ def main():
             raise SystemExit("The app is not serving the expected workload release.")
         deployments = config["deployments"]
         expected = set(deployments.values())
-        settings = Settings(support_small_deployment=deployments.get("support_small"))
+        settings = Settings(small_deployment=deployments["small"], support_small_deployment=None)
         expected_agents = {spec.name for spec in catalog(settings).values()}
-        if config["support_small_model"] != settings.support_small_model:
-            raise SystemExit("The app reports an unexpected family for the small support model.")
+        if not (config["invoice_model"] == config["support_small_model"] == settings.support_small_model):
+            raise SystemExit("Support and invoice configuration must agree on the small model family.")
         if opts.source == "live" and (
             len(expected) != len(settings.deployments) or set(status["deployments"]) != expected
             or set(status.get("agents", {})) != expected_agents

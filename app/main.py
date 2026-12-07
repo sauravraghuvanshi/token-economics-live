@@ -151,8 +151,9 @@ def create_app(config: Settings | None = None, client: ModelClient | None = None
         probe: StatusProbe | None = request.app.state.probe
         if probe is None or not probe.live_ready:
             raise HTTPException(503, "Live deployment is not ready.")
-        return {"mode": "live", "workload_version": WORKLOAD_VERSION,
-                "support_small_model": probe.demo.settings.support_small_model}
+        family = probe.demo.settings.support_small_model
+        return {"mode": "live", "workload_version": WORKLOAD_VERSION, "support_small_model": family,
+                "invoice_model": family}
 
     @api.get("/api/status")
     async def status(request: Request, code: AccessHeader = None) -> dict[str, Any]:
@@ -190,6 +191,7 @@ def create_app(config: Settings | None = None, client: ModelClient | None = None
                          "min": 3 if invoice else cfg.min_request_count, "max": 6 if invoice else cfg.max_request_count}
         return {"tabs": tabs, "mode": cfg.source, "workload_version": WORKLOAD_VERSION,
                 "deployments": cfg.deployments, "support_small_model": cfg.support_small_model,
+                "invoice_model": cfg.support_small_model,
                 "retry_attempts": {"control": cfg.safety_ceiling, "candidate": MAX_DOCUMENT_RETRIES + 1},
                 "access_code_required": cfg.source == "live" or cfg.access_code_configured,
                 "prompt_cache_mode": cfg.prompt_cache_mode, "pricing": demo.prices.model_dump(mode="json"),

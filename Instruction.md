@@ -132,8 +132,8 @@ All deployments use **Global Standard** unless the region requires otherwise. De
 | Env var | Default deployment name | Model | Used by | Notes |
 |---|---|---|---|---|
 | `FRONTIER_DEPLOYMENT` | `gpt-6.1-sol` | GPT-6.1 Sol, or the newest GPT-5.6-family-or-later model available in your region | Control lane of tabs 1–3; frontier tier | Explicit cache breakpoints, `prompt_cache_options` and `cache_write_tokens` need the GPT-5.6 family or later on Standard deployments. Earlier models still cache automatically (set `PROMPT_CACHE_MODE=auto`) |
-| `SUPPORT_SMALL_DEPLOYMENT` | `gpt-6-luna` | GPT-6-Luna (`2026-09-22`, `OpenAI`) | Routine support routing, Small-only and Combined support | Use this family even if the deployment alias differs |
-| `SMALL_DEPLOYMENT` | `gpt-4.1-mini` | GPT-4.1-mini (`2025-04-14`, `OpenAI`) | Attempts tab extractor and fallback reviewer | Kept separate from the support model |
+| `SMALL_DEPLOYMENT` | `gpt-6-luna` | GPT-6-Luna (`2026-09-22`, `OpenAI`) | Routine support, Small-only, both invoice extractors and the fallback reviewer, including Combined | Verify the provider's model family even when using a custom deployment alias |
+| `SUPPORT_SMALL_DEPLOYMENT` | same deployment | GPT-6-Luna | Optional override for the **whole** small tier | Keep both aliases identical after migrating an existing host |
 | `ROUTER_DEPLOYMENT` | `model-router` | `model-router`, version `2025-11-18` | Tab 2, Foundry model router mode | Configure routing mode and a model subset (5.3). Never name any deployment `auto` |
 | `DECISION_DEPLOYMENT` | `decision-1.1` | `Microsoft-Decision-1.1`, version `1`, format `Microsoft` | Tab 2 decision router; Attempts tab reviewer | Called through the decision API, not chat completions |
 | `EMBEDDING_DEPLOYMENT` | `text-embedding-3-small` | An embeddings model | Tab 3, naive similarity mode | Only used by the trap mode |
@@ -156,7 +156,7 @@ az cognitiveservices account deployment create -g <rg> -n <foundry-account> \
   --model-version "1" --sku-name GlobalStandard --sku-capacity 1
 ```
 
-Region: choose one region where all six deployments are available (check the Foundry model availability pages and the model router supported regions). Set the deployment aliases in the environment and verify model prices in `config/pricing.json`. Put the App Service in the same region as the Foundry resource.
+Region: choose one region where all five deployments are available (check the Foundry model availability pages and the model router supported regions). Set the deployment aliases in the environment and verify model prices in `config/pricing.json`. Put the App Service in the same region as the Foundry resource.
 
 ### 5.3 Model router configuration (Foundry portal, Custom settings)
 
@@ -227,8 +227,8 @@ token-economics-live/
 | `FOUNDRY_ENDPOINT` | Yes | `https://<resource>.services.ai.azure.com` | Resource root for the decision API |
 | `AZURE_TOKEN_SCOPE` | No | `https://cognitiveservices.azure.com/.default` | Token scope for both clients |
 | `FRONTIER_DEPLOYMENT` | Yes | `gpt-6.1-sol` | Section 5.2 |
-| `SUPPORT_SMALL_DEPLOYMENT` | To enable Luna | `gpt-6-luna` | Activate GPT-6-Luna for the small support tier. Unset on an existing host retains GPT-4.1-mini. |
-| `SMALL_DEPLOYMENT` | Yes | `gpt-4.1-mini` | Invoice extraction and fallback review |
+| `SUPPORT_SMALL_DEPLOYMENT` | Optional override | `gpt-6-luna` | Set this to the staged Luna deployment to switch all small-model calls together. |
+| `SMALL_DEPLOYMENT` | Yes | `gpt-6-luna` | Shared small deployment for routing, invoice extraction, retries and fallback review. |
 | `ROUTER_DEPLOYMENT` | Yes | `model-router` | Section 5.2 |
 | `DECISION_DEPLOYMENT` | Yes | `decision-1.1` | Section 5.2 |
 | `EMBEDDING_DEPLOYMENT` | Yes | `text-embedding-3-small` | Section 5.2 |
@@ -423,7 +423,7 @@ Common to every tab: a title, a one-line subtitle, a mode switch, a count select
 ### 11.4 Tab 4 — Attempts & kill switch
 
 - **Subtitle:** "Give fixable errors another attempt without letting failures loop."
-- **Workload:** an invoice intake agent processes the documents in `invoices.json` (Appendix B.5). **Roles per attempt:** Extractor (GPT-4.1-mini, structured JSON), Tool (a **simulated** currency converter, faulty by design for USD and EUR, labelled "simulated" on screen), Validator (deterministic code), Reviewer (Microsoft-Decision-1.1 `noul` question, only after validation passes; if `DECISION_DEPLOYMENT` is empty, the extractor deployment answers yes or no). A document is **accepted** when validation passes and the reviewer's probability is ≥ 0.7.
+- **Workload:** an invoice intake agent processes the documents in `invoices.json` (Appendix B.5). **Roles per attempt:** Extractor (GPT-6-Luna, structured JSON), Tool (a **simulated** currency converter, faulty by design for USD and EUR, labelled "simulated" on screen), Validator (deterministic code), Reviewer (Microsoft-Decision-1.1 `noul` question, only after validation passes; if `DECISION_DEPLOYMENT` is empty, the extractor deployment answers yes or no). A document is **accepted** when validation passes and the reviewer's probability is ≥ 0.7.
 - **Validator errors** (codes): `MISSING_FIELD:<name>`, `GSTIN_FORMAT`, `LINE_MISMATCH:<index>` (|qty × unit_price − amount| > 1), `SUBTOTAL_MISMATCH` (|Σ line amounts − subtotal| > 1), `TOTAL_MISMATCH` (|subtotal + Σ taxes − total| > 1), `FX_RATE_UNAVAILABLE:<currency>`.
 - **Evidence key:** SHA-256 of the canonical JSON of the extraction's structured fields (vendor, GSTIN, invoice number, date, currency, line items, subtotal, taxes, total; **not** free-text notes) plus the sorted error codes.
 - **Control (all modes):** allow up to `SAFETY_CEILING` attempts unless an authorized presenter selects **Stop extra baseline attempts**. Let the active attempt finish; later invoices get one attempt. Keep the candidate running and exclude the stopped batch from the Scoreboard and Replay.
@@ -574,7 +574,7 @@ dependencies
 
 ## 18. Deployment
 
-1. **Prerequisites:** Azure subscription, Azure CLI, Azure Developer CLI, Python 3.12, a Foundry resource with the six deployments (section 5), and Owner or User Access Administrator rights to create role assignments.
+1. **Prerequisites:** Azure subscription, Azure CLI, Azure Developer CLI, Python 3.12, a Foundry resource with the five deployments (section 5), and Owner or User Access Administrator rights to create role assignments.
 2. **Configure:** `azd env new tokecon-demo`, then `azd env set` for `AZURE_LOCATION`, `FOUNDRY_RESOURCE_ID`, `AZURE_OPENAI_BASE_URL`, `FOUNDRY_ENDPOINT`, the six deployment names, `FOUNDRY_USER_ROLE_ID` and optionally `COGNITIVE_SERVICES_USER_ROLE_ID` (from the commands in 5.1), and `DEMO_ACCESS_CODE`.
 3. **Provision and deploy:** `azd up`. Bicep creates the plan, web app, monitoring and the cross-resource-group role assignments on the existing Foundry resource; azd zips and deploys the app with an Oryx build (`SCM_DO_BUILD_DURING_DEPLOYMENT=true`).
 4. **App settings** (set by Bicep): every variable in 7.1 except secrets, plus `SCM_DO_BUILD_DURING_DEPLOYMENT=true` and `WEBSITES_ENABLE_APP_SERVICE_STORAGE=true`. `DEMO_ACCESS_CODE` is set as an app setting from the azd environment and never committed.
@@ -623,7 +623,7 @@ Skeletons for `azure.yaml`, Bicep and the workflow: Appendix F.
 
 ## 21. Definition of done
 
-- [ ] `azd up` provisions and deploys from a clean clone; `/healthz` returns `ok`; the status pill is green with all six deployments `ok`.
+- [ ] `azd up` provisions and deploys from a clean clone; `/healthz` returns `ok`; the status pill is green with all five deployments `ok`.
 - [ ] No keys, connection secrets or tokens anywhere in the repo or app settings; the web app reaches Foundry with its managed identity.
 - [ ] Every tab runs N = 5–10 (tab 4: 3–6) live and streams each lane result as soon as it completes; totals equal the sum of the rows.
 - [ ] Every cost follows section 8 exactly; every row of 8.3 is a passing test; missing prices are flagged and never counted as zero.
@@ -1045,7 +1045,7 @@ AZURE_OPENAI_BASE_URL=https://<resource>.openai.azure.com/openai/v1/
 FOUNDRY_ENDPOINT=https://<resource>.services.ai.azure.com
 AZURE_TOKEN_SCOPE=https://cognitiveservices.azure.com/.default
 FRONTIER_DEPLOYMENT=gpt-6.1-sol
-SMALL_DEPLOYMENT=gpt-4.1-mini
+SMALL_DEPLOYMENT=gpt-6-luna
 SUPPORT_SMALL_DEPLOYMENT=gpt-6-luna
 ROUTER_DEPLOYMENT=model-router
 DECISION_DEPLOYMENT=decision-1.1

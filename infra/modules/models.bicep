@@ -1,6 +1,5 @@
 param foundryAccountName string
 param frontierDeployment string
-param smallDeployment string
 param supportSmallDeployment string
 param routerDeployment string
 param decisionDeployment string
@@ -12,7 +11,6 @@ resource account 'Microsoft.CognitiveServices/accounts@2025-10-01-preview' exist
 
 var models = [
   { deployment: frontierDeployment, model: 'gpt-6.1-sol', format: 'OpenAI', version: '2026-09-29', capacity: 100 }
-  { deployment: smallDeployment, model: 'gpt-4.1-mini', format: 'OpenAI', version: '2025-04-14', capacity: 60 }
   { deployment: supportSmallDeployment, model: 'gpt-6-luna', format: 'OpenAI', version: '2026-09-22', capacity: 30 }
   { deployment: routerDeployment, model: 'model-router', format: 'OpenAI', version: '2025-11-18', capacity: 75 }
   { deployment: decisionDeployment, model: 'Microsoft-Decision-1.1', format: 'Microsoft', version: '1', capacity: 30 }
@@ -39,7 +37,6 @@ resource deployments 'Microsoft.CognitiveServices/accounts/deployments@2025-10-0
           mode: 'balanced'
           models: [
             { name: 'gpt-6-luna', version: '2026-09-22', format: 'OpenAI' }
-            { name: 'gpt-4.1', version: '2025-04-14', format: 'OpenAI' }
             { name: 'gpt-6.1-sol', version: '2026-09-29', format: 'OpenAI' }
           ]
         }

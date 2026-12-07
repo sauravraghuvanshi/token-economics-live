@@ -366,17 +366,33 @@ const pairCell = (left, right) => {
   return grid;
 };
 
-export function projection(runs, tabs, prefs, allLevers = false) {
+const combinedKey = "combined/all_levers";
+const measuredCost = value => (typeof value === "number" || (typeof value === "string" && value.trim() !== ""))
+  && Number.isFinite(Number(value)) && Number(value) >= 0;
+
+function combinedProjectionIssue(run) {
+  if (`${run.lever}/${run.mode}` !== combinedKey || run.earlier_policy || !run.summary) {
+    return "This result does not match the combined workload.";
+  }
+  const issue = comparisonIssue(run);
+  if (issue) return issue;
+  if (!Number.isInteger(run.count) || run.count <= 0) return "The combined batch size is missing.";
+  for (const lane of [run.summary.control, run.summary.candidate]) {
+    if (lane?.done !== run.count) return "Both lanes must finish the full batch.";
+    if (lane.complete === false || !Number.isInteger(lane.accepted) || lane.accepted <= 0
+        || lane.accepted > lane.done || !measuredCost(lane.cpa_usd)) return "Both lanes need a measured cost per accepted outcome.";
+  }
+  return "";
+}
+
+export function projection(runs, tabs, prefs, { combinedOnly = false, combined = null, loadCombined, openCombined, replayOnly } = {}) {
   const card = el("section", null, "projection");
-  const about = el("div");
+  const about = el("div"), assumption = el("p");
   about.append(el("span", "Illustrative seat economics", "eyebrow"), el("h2", "Power-user month"),
-    el("p", allLevers ? "Projection from one combined run, not a forecast." : "Projection from one live run, not a forecast."),
-    el("p", allLevers ? "Cost per accepted outcome × monthly successful requests, assuming the same support and invoice mix."
-      : "Multiply cost per accepted outcome by the number of successful requests you want to deliver."));
+    el("p", combinedOnly ? "Projection from one combined run, not a forecast." : "Projection from one run, not a forecast."), assumption);
   const output = el("div", null, "projection-results");
   const controls = el("div", null, "projection-controls");
-  const pick = allLevers ? null : el("select"), quantity = el("input"), price = el("input");
-  const labels = allLevers ? { control: "Without any lever", candidate: "With all applicable levers" } : laneLabels;
+  const pick = combinedOnly ? null : el("select"), quantity = el("input"), price = el("input");
   quantity.type = price.type = "number";
   quantity.min = price.min = "0";
   quantity.value = prefs.volume;
@@ -389,12 +405,10 @@ export function projection(runs, tabs, prefs, allLevers = false) {
       option.value = `${run.lever}/${run.mode}`;
       pick.append(option);
     }
-    if (!runs.length) {
-      pick.append(el("option", "No completed runs"));
-      pick.disabled = true;
-    } else if (runs.some(run => `${run.lever}/${run.mode}` === prefs.pick)) {
-      pick.value = prefs.pick;
-    }
+    const option = el("option", "All levers together");
+    option.value = combinedKey;
+    pick.append(option);
+    if ([...pick.options].some(option => option.value === prefs.pick)) pick.value = prefs.pick;
   }
   for (const [title, control] of [["Run", pick], ["Requests per power user per month · your assumption", quantity],
     ["Seat price, USD per month · illustrative", price]]) {
@@ -403,27 +417,54 @@ export function projection(runs, tabs, prefs, allLevers = false) {
     label.append(control);
     controls.append(label);
   }
+  let loading = false, loadFailed = false;
+  function unavailable(reason, badge) {
+    output.replaceChildren(...(badge ? [badge] : []), el("p", reason),
+      el("small", replayOnly ? "Record a full Combined comparison on a Live server and make that recording available here."
+        : "In Demo Mode, open Combined comparison and run the full support and invoice batch. Replay uses a saved result, not a new measurement."));
+    if (openCombined) {
+      const button = el("button", "Open Combined comparison");
+      button.type = "button";
+      button.onclick = openCombined;
+      output.append(button);
+    }
+  }
   function update() {
-    Object.assign(prefs, { volume: quantity.value, seat: price.value });
-    const r = runs[pick?.selectedIndex ?? 0], n = quantity.valueAsNumber, seat = price.valueAsNumber;
-    if (!r) {
-      output.replaceChildren(el("p", allLevers
-        ? "Open Combined comparison and run or replay it to estimate monthly cost."
-        : "Complete a run or play a recording to estimate monthly cost."));
+    const allLevers = combinedOnly || pick.value === combinedKey;
+    assumption.textContent = allLevers
+      ? "Cost per accepted outcome × monthly successful requests, at this run’s support and invoice mix. Individual savings are not added together."
+      : "Multiply cost per accepted outcome by the number of successful requests you want to deliver.";
+    if (allLevers && loadCombined) {
+      loading = true;
+      loadCombined().then(result => { combined = result; }).catch(() => { loadFailed = true; })
+        .finally(() => { loading = false; update(); });
+      loadCombined = null;
+    }
+    if (allLevers && loading) {
+      output.replaceChildren(el("p", "Loading the combined measurement…"));
+      return;
+    }
+    if (allLevers && loadFailed) {
+      output.replaceChildren(el("p", "The combined measurement could not be loaded. Reopen the Scoreboard to try again."));
+      return;
+    }
+    const r = allLevers ? combined : runs[pick.selectedIndex], n = quantity.valueAsNumber, seat = price.valueAsNumber;
+    if (!r || (allLevers && (!["live", "fake"].includes(r.results_source) || ![r.results_source, "replay"].includes(r.source)))) {
+      unavailable("No comparable combined result is available.");
       return;
     }
     const badge = pill(r.source, `Source: ${scoreSource(r)}`);
+    const labels = allLevers ? { control: "Without any lever", candidate: "With all applicable levers" } : laneLabels;
     if (allLevers) {
-      const issue = comparisonIssue(r) || (Object.keys(labels).some(name => r.summary[name]?.cpa_usd == null)
-        ? "Both sides need a measured cost per accepted outcome." : "");
+      const issue = combinedProjectionIssue(r);
       if (issue) {
-        output.replaceChildren(badge, el("p", `Projection unavailable. ${issue}`));
+        unavailable(`Projection unavailable. ${issue}`, badge);
         return;
       }
     }
     const render = name => {
       const value = r.summary[name]?.cpa_usd;
-      const valid = value != null && r.summary.complete !== false && n >= 0 && Number.isFinite(n);
+      const valid = measuredCost(value) && r.summary.complete !== false && n >= 0 && Number.isFinite(n);
       const monthly = valid ? Number(value) * n : NaN;
       const node = el("div");
       node.append(el("small", labels[name]), el("strong", Number.isFinite(monthly) ? usd(monthly, 2) : "n/a"));
@@ -432,9 +473,11 @@ export function projection(runs, tabs, prefs, allLevers = false) {
     };
     const results = el("div", null, "stat-pair");
     results.append(render("control"), el("span", "→"), render("candidate"));
-    const note = r.source === "fake" ? "Synthetic values for illustration only."
+    const note = r.source === "fake" || r.results_source === "fake" ? "Synthetic values for illustration only."
       : r.source === "replay" ? "Uses the saved values, not a new measurement." : "Model usage only; excludes hosting and human work.";
-    output.replaceChildren(badge, results, el("small", note));
+    output.replaceChildren(badge);
+    if (allLevers) output.append(el("small", `Combined batch · ${r.count} inputs · ${ist(r.recorded_at || r.started_at, true)}`));
+    output.append(results, el("small", note));
     if (r.summary.candidate.accepted < r.summary.control.accepted || (allLevers && r.summary.signal?.quality_holds === false)) {
       output.append(el("small", allLevers ? "Quality fell in at least one group."
         : "Fewer outcomes passed with the lever in this run.", "quality-note miss"));
@@ -444,17 +487,20 @@ export function projection(runs, tabs, prefs, allLevers = false) {
     prefs.pick = pick.value;
     update();
   });
-  for (const node of [quantity, price]) node.addEventListener("input", update);
+  for (const node of [quantity, price]) node.addEventListener("input", () => {
+    Object.assign(prefs, { volume: quantity.value, seat: price.value });
+    update();
+  });
   about.append(controls);
   card.append(about, output);
   update();
   return card;
 }
 
-export function scoreboard(root, runs, tabs, prefs) {
-  root.replaceChildren(projection(runs, tabs, prefs));
+export function scoreboard(root, runs, tabs, prefs, options) {
+  root.replaceChildren(projection(runs, tabs, prefs, options));
   if (!runs.length) {
-    root.append(el("p", "No results yet. Each mode will show its latest completed run here.", "empty-note"));
+    root.append(el("p", "No individual runs yet. The table shows each mode’s latest completed run.", "empty-note"));
     return;
   }
   const header = el("div", null, "section-head");

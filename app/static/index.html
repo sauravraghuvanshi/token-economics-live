@@ -50,7 +50,7 @@
       <div class="experiment">
         <section id="brief" aria-label="Experiment setup"></section>
         <form class="run-bar" id="run-form">
-          <label>Mode <select id="mode"></select></label>
+          <label>Mode <select id="mode" aria-describedby="mode-help"></select></label>
           <label><span id="count-label">Requests</span> <select id="count"></select></label>
           <div class="run-actions">
             <button id="run" class="primary" type="submit" disabled>Run</button>
@@ -60,6 +60,7 @@
             <span id="progress" class="measure" role="status"></span>
             <progress id="run-meter" value="0" aria-label="Comparison progress" hidden></progress>
           </div>
+          <p id="mode-help" aria-live="polite" aria-atomic="true"><strong>When to use:</strong> <span id="mode-use"></span></p>
         </form>
       </div>
       <div id="demo-experiment" hidden></div>

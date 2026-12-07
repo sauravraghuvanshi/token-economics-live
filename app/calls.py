@@ -8,6 +8,7 @@ from typing import Any
 from .foundry import CallContext, ModelClient, ModelError, Reply, with_retry
 from .guards import SpendWindow
 from .pricing import PriceBook, usd
+from .settings import model_family
 from .telemetry import model_span
 from .usage import Usage
 
@@ -24,7 +25,7 @@ class CallSession:
     metric_spans: list[tuple[dict[str, Any], int, int]] = field(default_factory=list)
 
     async def invoke(self, kind: str, deployment: str, body: dict[str, Any],
-                     *, context: CallContext | None = None) -> Reply:
+                     *, context: CallContext | None = None, expected_model: str | None = None) -> Reply:
         if self.spend is not None:
             self.spend.check()
         start = time.time_ns()
@@ -67,6 +68,10 @@ class CallSession:
         self.metric_spans.append((self.calls[-1], start, end))
         if self.spend is not None:
             self.spend.record(bill.cost)
+        if expected_model is not None and model_family(reply.model) != expected_model:
+            message = f"Expected {expected_model} but Foundry reported {reply.model}. Check the deployed model and agent."
+            self.calls[-1]["error"] = message
+            raise ModelError(message)
         reasoning = reply.sent.get("reasoning") if reply.sent else None
         if isinstance(reasoning, dict) and (effort := reasoning.get("effort")) and reply.reasoning_effort != effort:
             message = "Foundry did not confirm the requested reasoning effort."

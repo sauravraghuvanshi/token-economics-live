@@ -14,6 +14,27 @@ from app.guards import save_json
 from app.levers.model_routing import model_family
 from app.presenter import BENCHMARK_MODES
 
+MODE_USE_CHECKS = {
+    "default": "still generates each answer",
+    DIRECT_ROUTING_MODE: "without a second router",
+    "foundry_router": "router fee and any cache writes",
+    "decision_router": "reusable policy prefix",
+    "small_all": "no classifier or escalation",
+    "fact_guarded": "Only matching facts reuse an answer",
+    "naive": "wrong hit",
+    "guardrails": "one attempt plus up to two retries",
+    "no_retries": "one attempt, with no retries",
+    "tight": "last paid attempt can cross the cap",
+}
+
+
+def verify_mode_help(page: Page, mode: str) -> None:
+    expect(page.locator("#mode")).to_have_attribute("aria-describedby", "mode-help")
+    help_text = page.locator("#mode-help")
+    expect(help_text).to_be_visible()
+    expect(help_text).to_contain_text("When to use")
+    expect(help_text).to_contain_text(MODE_USE_CHECKS[mode])
+
 
 def sign_in(browser: Browser, base_url: str) -> list[Cookie]:
     context = browser.new_context(base_url=base_url)
@@ -45,6 +66,7 @@ def sign_in(browser: Browser, base_url: str) -> list[Cookie]:
 def select_experiment(page: Page, title: str, mode: str) -> None:
     page.get_by_role("navigation", name="Demo levers").get_by_role("button", name=title, exact=True).click()
     page.locator("#mode").select_option(mode)
+    verify_mode_help(page, mode)
 
 
 def open_mode(page: Page, title: str, mode: str) -> None:
@@ -244,6 +266,7 @@ def verify_scoreboard_landing(page: Page) -> None:
     expect(scoreboard.get_by_label("Requests per power user per month", exact=False)).to_have_value("2000")
     expect(scoreboard.get_by_label("Seat price, USD per month", exact=False)).to_have_value("25")
     pick = scoreboard.get_by_role("combobox")
+    expect(pick.locator('option[value="combined/all_levers"]')).to_have_text("All levers together")
     if pick.locator('option[value="prompt_caching/default"]').count():
         expect(pick).to_have_value("prompt_caching/default")
 
@@ -277,7 +300,8 @@ def verify_scoreboard(page: Page, count: int, badge: str) -> None:
     if badge == "REPLAY · FAKE recording":
         expect(board.get_by_text("Fewer outcomes passed", exact=True).first).to_be_visible()
     expect(page.get_by_role("heading", name="Power-user month")).to_be_visible()
-    expect(page.get_by_text("Projection from one live run, not a forecast.")).to_be_visible()
+    expect(board.get_by_text("Projection from one run, not a forecast.")).to_be_visible()
+    expect(board.get_by_role("combobox").locator("option")).to_have_count(count + 1)
     expect(page.locator(".projection").get_by_role("combobox")).to_have_value("prompt_caching/default")
     verify_layout(page)
 
@@ -357,6 +381,27 @@ def verify_monthly_cost(projection: Locator, result: dict, volume: int, source: 
     ])
 
 
+def verify_projection_safeguards(page: Page, measured: dict) -> None:
+    blocked = page.evaluate("""async run => {
+        const { projection } = await import('/static/components/render.js');
+        const summary = run.summary, candidate = summary.candidate;
+        const rows = [
+            { ...run, summary: { ...summary, candidate: { ...candidate, cpa_usd: null } } },
+            { ...run, summary: { ...summary, candidate: { ...candidate, done: candidate.done - 1 } } },
+            { ...run, source: 'live', results_source: 'live', prices_verified: false },
+            { ...run, source: 'live', results_source: 'fake' },
+        ];
+        return rows.map(combined => {
+            const card = projection([], {}, { volume: '2000', seat: '25', pick: 'combined/all_levers' }, { combined });
+            const result = card.querySelector('.projection-results');
+            return [result.querySelector('p').textContent, result.querySelectorAll('strong').length];
+        });
+    }""", measured)
+    assert all(not amount_count for _, amount_count in blocked), blocked
+    for (message, _), reason in zip(blocked, ("measured cost", "full batch", "not verified", "No comparable"), strict=True):
+        assert reason in message, message
+
+
 def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     live = config["mode"] == "live"
     full = page.locator("#scoreboard")
@@ -404,6 +449,8 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     expect(prompt.locator(".demo-card-body")).to_be_hidden()
     routing.get_by_role("button", name="Open Model routing experiment").click()
     expect(page.locator("#mode")).to_have_value(DIRECT_ROUTING_MODE)
+    verify_mode_help(page, DIRECT_ROUTING_MODE)
+    expect(page.locator("#brief")).to_be_hidden()
     expect(page.locator('#mode option[value="foundry_router"]')).to_have_text("Foundry Model Router · guided pools")
     page.get_by_role("button", name="Demo overview", exact=True).click()
     prompt_header.click()
@@ -419,7 +466,7 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     expect(project.get_by_role("combobox")).to_have_count(0)
     projection = project.locator(".projection-results")
     if not data["combined_result"]:
-        expect(projection).to_contain_text("Open Combined comparison and run or replay it")
+        expect(projection).to_contain_text("open Combined comparison and run the full support and invoice batch")
         expect(projection.locator("strong")).to_have_count(0)
     elif not live:
         verify_monthly_cost(projection, data["combined_result"]["summary"], 2000, "FAKE DATA")
@@ -471,7 +518,17 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     page.get_by_role("button", name="Scoreboard", exact=True).click()
     expect(monthly).to_have_value("3000")
 
-    demo_mode.click()
+    pick = full.get_by_role("combobox")
+    projected = full.locator(".projection-results")
+    if not data["combined_result"]:
+        pick.select_option(label="All levers together")
+        expect(projected).to_contain_text("No comparable combined result")
+        expect(projected.locator("strong")).to_have_count(0)
+        projected.get_by_role("button", name="Open Combined comparison").click()
+        expect(overview.locator("#demo-finale > summary")).to_be_focused()
+        overview.locator("#demo-finale > summary").click()
+    else:
+        demo_mode.click()
     expect(prompt.locator(".demo-card-body")).to_be_visible()
     seat_economics.click()
     expect(volume).to_have_value("2500")
@@ -507,6 +564,10 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     expect(status).to_have_text(complete, timeout=timeout)
     summary = overview.locator("#demo-combined-result")
     expect(summary.locator(".pill")).to_have_text("LIVE" if live else "FAKE DATA")
+    expect(summary.locator("dt")).to_have_text([
+        "Cost per accepted outcome", "Average latency", "Support accepted", "Invoices accepted",
+    ])
+    expect(summary).to_contain_text("cached support input tokens")
     if live:
         verify_live_combined(page, response.json()["run_id"], plan, config)
     else:
@@ -531,6 +592,15 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     expect(opener).to_be_focused()
     verify_layout(page)
 
+    if not live:
+        self_drive.click()
+        pick.select_option(label="All levers together")
+        verify_monthly_cost(projected, result, 3000, "FAKE DATA")
+        expect(projected).to_contain_text(f"Combined batch · {expected} inputs")
+        expect(full).to_contain_text("Individual savings are not added together")
+        verify_projection_safeguards(page, page.request.get("/api/demo").json()["combined_result"])
+        demo_mode.click()
+
     replay.click()
     expect(summary.locator(".pill")).to_have_text("REPLAY · LIVE recording" if live else "REPLAY · FAKE recording",
                                                  timeout=timeout)
@@ -541,6 +611,11 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     assert page.request.get("/api/scoreboard").json() == board
     self_drive.click()
     expect(full).to_be_visible()
+    if not live:
+        expect(pick).to_have_value("combined/all_levers")
+        verify_monthly_cost(projected, result, 3000, "REPLAY · FAKE recording")
+        pick.select_option("prompt_caching/default")
+        expect(projected.get_by_text("Without the lever", exact=True)).to_be_visible()
 
 
 def verify_live_or_offline(page: Page, config: dict, first: bool, code: str | None, screenshots: Path | None) -> None:

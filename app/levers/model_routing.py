@@ -1,10 +1,9 @@
-import re
 from typing import Any
 
 from ..calls import CallSession
 from ..dataset import DIRECT_ROUTING_MODE
 from ..foundry import ModelError, Reply
-from ..settings import Settings
+from ..settings import FRONTIER_MODEL, SUPPORT_SMALL_MODEL, Settings, model_family
 from .prompt_caching import answer
 
 TIER_QUESTION = {
@@ -16,15 +15,10 @@ TIER_QUESTION = {
                      "calculation or step-by-step reasoning."),
     },
 }
-MODEL_VERSION_SUFFIX = re.compile(r"-[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-
-
-def model_family(model: str) -> str:
-    return MODEL_VERSION_SUFFIX.sub("", model.lower())
 
 
 def router_pool(cfg: Settings, mode: str) -> list[str]:
-    return {"cost": [cfg.support_small_model], "quality": ["gpt-6.1-sol"]}[mode]
+    return {"cost": [cfg.support_small_model], "quality": [FRONTIER_MODEL]}[mode]
 
 
 def router_controls(cfg: Settings, mode: str) -> dict[str, Any]:
@@ -37,12 +31,6 @@ def confirm_router_selection(cfg: Settings, reply: Reply, mode: str) -> None:
     if (reply.routing_mode or "").lower() != mode or model_family(reply.model) not in router_pool(cfg, mode):
         raise ModelError(f"Foundry did not confirm the {mode} routing pool. "
                          "Check the router deployment subset and preview support on the published agent.")
-
-
-def confirm_support_small(cfg: Settings, reply: Reply) -> None:
-    if model_family(reply.model) != cfg.support_small_model:
-        raise ModelError(f"Expected {cfg.support_small_model} but Foundry reported {reply.model}. "
-                         "Check the configured small support deployment.")
 
 
 def probability(value: Any) -> float:
@@ -78,7 +66,7 @@ async def route(calls: CallSession, cfg: Settings, policies: str, text: str, tim
     router_mode = None
     if lane == "candidate":
         if mode == "small_all":
-            deployment, detail["tier"] = cfg.support_deployment, "small"
+            deployment, detail["tier"] = cfg.active_small_deployment, "small"
         else:
             small, decision = await classify(calls, cfg, text)
             detail.update(decision)
@@ -86,10 +74,10 @@ async def route(calls: CallSession, cfg: Settings, policies: str, text: str, tim
                 deployment, kind = cfg.router_deployment, "router"
                 router_mode = "cost" if small else "quality"
             elif small:
-                deployment, detail["tier"] = cfg.support_deployment, "small"
+                deployment, detail["tier"] = cfg.active_small_deployment, "small"
     fresh_input = mode in {DIRECT_ROUTING_MODE, "foundry_router"}
     explicit_supported = kind == "chat" and (
-        cfg.support_small_deployment is not None if detail["tier"] == "small" else fresh_input or cache_key is not None
+        cfg.support_small_model == SUPPORT_SMALL_MODEL if detail["tier"] == "small" else fresh_input or cache_key is not None
     )
     reply = await answer(calls, cfg, policies, text, timestamp, ticket, deployment=deployment,
                          kind=kind, policies_first=not fresh_input, cache_prompt=not fresh_input,
@@ -103,6 +91,4 @@ async def route(calls: CallSession, cfg: Settings, policies: str, text: str, tim
         for line in calls.calls[-1]["calculation"]:
             if line["label"] == "router fee (all input)":
                 detail["routing_fee_usd"] = line["cost_usd"]
-    elif detail["tier"] == "small":
-        confirm_support_small(cfg, reply)
     return reply, detail

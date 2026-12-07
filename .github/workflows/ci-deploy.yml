@@ -25,6 +25,8 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
       - run: python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: Compile the deployment templates
+        run: az bicep build --file infra/main.bicep --outfile "$RUNNER_TEMP/tokecon-infra.json"
       - name: Check Python and browser scripts
         shell: bash
         run: |
@@ -57,7 +59,7 @@ jobs:
       - name: Exercise the packaged demo
         shell: bash
         env:
-          TIGHT_KILL_SWITCH_USD: '0.0007'
+          TIGHT_KILL_SWITCH_USD: '0.00020'
           SUPPORT_SMALL_DEPLOYMENT: gpt-6-luna
         run: |
           package="$RUNNER_TEMP/tokecon-package"
@@ -172,8 +174,9 @@ jobs:
                 ready="$(curl -fsS --max-time 10 "$SITE_URL/readyz")" &&
                 jq -e --arg version "$WORKLOAD_VERSION" \
                   '.workload_version == $version and .mode == "live" and
+                  .invoice_model == .support_small_model and
                   (.support_small_model | IN("gpt-4.1-mini", "gpt-6-luna"))' <<<"$ready" >/dev/null; then
-              printf '[%s](%s) is live with verified prices, deployments, and agents. Small support model: `%s`.\n' \
+              printf '[%s](%s) is live with verified prices, deployments, and agents. Support and invoice small model: `%s`.\n' \
                 "$WORKLOAD_VERSION" "$SITE_URL" "$(jq -r .support_small_model <<<"$ready")" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi

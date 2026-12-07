@@ -201,7 +201,7 @@ async def test_response_cache_lanes_send_same_prompt_with_no_cache_key(cache_mod
 async def test_combined_generation_preserves_named_agents_for_each_workload_and_lane(deployment, small_agent):
     settings = Settings(azure_openai_base_url="https://example.openai.azure.com/openai/v1/",
                         foundry_project_endpoint="https://example.services.ai.azure.com/api/projects/example",
-                        support_small_deployment=deployment)
+                        small_deployment="gpt-4.1-mini", support_small_deployment=deployment)
     agents = catalog(settings)
     calls = [
         ("rc-01", "control", ANSWER_SCHEMA, "support-baseline"),
@@ -212,7 +212,11 @@ async def test_combined_generation_preserves_named_agents_for_each_workload_and_
     ]
     expected = iter(agents[name] for _, _, _, name in calls)
     assert agents[small_agent].deployment == (deployment or "gpt-4.1-mini")
-    assert agents["invoice-baseline"].deployment == agents["invoice-lever"].deployment == "gpt-4.1-mini"
+    assert agents["invoice-baseline"].deployment == agents["invoice-lever"].deployment == (deployment or "gpt-4.1-mini")
+    suffix = "-luna" if deployment else ""
+    assert tuple(agents[key].name for key in ("invoice-baseline", "invoice-lever")) == (
+        f"tokecon-invoice-baseline{suffix}", f"tokecon-invoice-lever{suffix}",
+    )
 
     def respond(request):
         spec = next(expected)
@@ -329,6 +333,7 @@ async def test_foundry_router_sends_preview_controls_and_verifies_paid_selection
 
 async def test_legacy_site_is_ready_without_luna(tmp_path, monkeypatch):
     monkeypatch.delenv("SUPPORT_SMALL_DEPLOYMENT", raising=False)
+    monkeypatch.setenv("SMALL_DEPLOYMENT", "gpt-4.1-mini")
     cfg = Settings(_env_file=None, foundry_mode="live", data_dir=tmp_path, demo_access_code="fixture-code",
                    azure_openai_base_url="https://example.openai.azure.com/openai/v1/",
                    foundry_endpoint="https://example.services.ai.azure.com",
@@ -382,6 +387,58 @@ async def test_readiness_rejects_a_router_still_returning_mini(tmp_path):
     assert "did not confirm the cost routing pool" in probe.detail
 
 
+@pytest.mark.parametrize("wrong_lane", ["control", "candidate", None])
+async def test_luna_readiness_requires_both_invoice_agents_to_return_luna(tmp_path, monkeypatch, wrong_lane):
+    cfg = Settings(data_dir=tmp_path, support_small_deployment="deployed-luna",
+                   azure_openai_base_url="https://example.openai.azure.com/openai/v1/")
+    agents = catalog(cfg)
+    fake = FakeClient(cfg)
+    invoices = {}
+
+    async def invoke(kind, deployment, body, ctx):
+        reply = await fake.invoke(kind, deployment, body, ctx)
+        if body.get("response_format") == EXTRACT_SCHEMA:
+            invoices[ctx.lane] = deployment
+            return replace(reply, model="gpt-4.1-2025-04-14" if ctx.lane == wrong_lane else "gpt-6-luna-2026-09-22")
+        return reply
+
+    async with mock_foundry(cfg, lambda _: pytest.fail("Unexpected network request")) as live:
+        live.versions.update({spec.name: "1" for spec in agents.values()})
+        monkeypatch.setattr(live, "invoke", invoke)
+        probe = StatusProbe(Demo(cfg, load_dataset(), PriceBook.load(cfg.pricing_path), live), None)
+        await probe.check()
+    assert invoices == {"control": "deployed-luna", "candidate": "deployed-luna"}
+    assert probe.live_ready is (wrong_lane is None)
+    if wrong_lane is not None:
+        assert "Expected gpt-6-luna but Foundry reported gpt-4.1" in probe.detail
+
+
+@pytest.mark.parametrize("wrong_call", ["invoice", "invoice_review", None])
+async def test_invoice_extraction_and_optional_reviewer_bill_and_require_luna(tmp_path, wrong_call):
+    cfg = Settings(data_dir=tmp_path, decision_deployment="", small_deployment="gpt-4.1-mini",
+                   support_small_deployment="my-luna-alias")
+
+    class Provider(FakeClient):
+        async def invoke(self, kind, deployment, body, ctx):
+            assert deployment == "my-luna-alias"
+            reply = await super().invoke(kind, deployment, body, ctx)
+            schema = body["response_format"]["json_schema"]["name"]
+            return replace(reply, model="gpt-4.1-mini-2025-04-14" if schema == wrong_call else "gpt-6-luna-2026-09-22")
+
+    data = load_dataset()
+    demo = Demo(cfg, data, PriceBook.load(cfg.pricing_path), Provider(cfg))
+    run = Run("retry_killswitch", "guardrails", 3, "live")
+    row = await demo.lane(run, data.invoices[0], 0, "candidate", None)
+    paid = [call for call in row["calls"] if call["kind"] == "chat"]
+    assert len(paid) == (1 if wrong_call == "invoice" else 2)
+    assert [cost for _, cost in demo.spend.entries] == [call["cost_usd"] for call in paid]
+    if wrong_call:
+        assert row["status"] == "error" and not row["pass"]
+        assert paid[-1]["response_model"] == "gpt-4.1-mini-2025-04-14" and "Expected gpt-6-luna" in paid[-1]["error"]
+    else:
+        assert row["pass"] and all(call["response_model"] == "gpt-6-luna-2026-09-22" for call in paid)
+
+
 @pytest.mark.parametrize(("deployment", "tier", "confidence", "agent_key", "selected_model"), [
     ("custom-luna-alias", "small", 0.98, "support-lever-luna", "gpt-6-luna-2026-09-22"),
     ("custom-luna-alias", "small", 0.61, "support-lever", "gpt-6.1-sol-2026-09-29"),
@@ -395,7 +452,7 @@ async def test_direct_routing_calls_decision_then_the_pinned_answer_agent(
     settings = Settings(azure_openai_base_url="https://example.openai.azure.com/openai/v1/",
                         foundry_endpoint="https://example.services.ai.azure.com",
                         foundry_project_endpoint="https://example.services.ai.azure.com/api/projects/example",
-                        support_small_deployment=deployment)
+                        small_deployment="gpt-4.1-mini", support_small_deployment=deployment)
     agents = catalog(settings)
     specs = iter((agents["support-baseline"], agents[agent_key]))
     bodies = []

@@ -15,6 +15,11 @@ ROOT = Path(__file__).resolve().parents[1]
 MAX_DOCUMENT_RETRIES = 2
 SUPPORT_SMALL_MODEL = "gpt-6-luna"
 LEGACY_SMALL_MODEL = "gpt-4.1-mini"
+FRONTIER_MODEL = "gpt-6.1-sol"
+
+
+def model_family(model: str) -> str:
+    return re.sub(r"-[0-9]{4}-[0-9]{2}-[0-9]{2}$", "", model.lower())
 
 
 def valid_project_endpoint(url: str) -> bool:
@@ -39,8 +44,8 @@ class Settings(BaseSettings):
     azure_token_scope: Literal["https://cognitiveservices.azure.com/.default"] = (
         "https://cognitiveservices.azure.com/.default"
     )
-    frontier_deployment: str = "gpt-6.1-sol"
-    small_deployment: str = LEGACY_SMALL_MODEL
+    frontier_deployment: str = FRONTIER_MODEL
+    small_deployment: str = Field(default=SUPPORT_SMALL_MODEL, min_length=1)
     support_small_deployment: str | None = Field(default=None, min_length=1)
     router_deployment: str = "model-router"
     decision_deployment: str = "decision-1.1"
@@ -92,23 +97,23 @@ class Settings(BaseSettings):
         return self.replay_dir or self.data_dir / "replays"
 
     @property
-    def support_deployment(self) -> str:
+    def active_small_deployment(self) -> str:
         return self.support_small_deployment or self.small_deployment
 
     @property
     def support_small_model(self) -> str:
-        return SUPPORT_SMALL_MODEL if self.support_small_deployment is not None else LEGACY_SMALL_MODEL
+        # An explicitly configured Mini deployment is the pre-cutover site, not a fallback on failure.
+        if self.support_small_deployment is None and model_family(self.small_deployment) == LEGACY_SMALL_MODEL:
+            return LEGACY_SMALL_MODEL
+        return SUPPORT_SMALL_MODEL
 
     @property
     def deployments(self) -> dict[str, str]:
-        deployments = {
-            "frontier": self.frontier_deployment, "small": self.small_deployment,
+        return {
+            "frontier": self.frontier_deployment, "small": self.active_small_deployment,
             "router": self.router_deployment, "decision": self.decision_deployment,
             "embedding": self.embedding_deployment,
         }
-        if self.support_small_deployment is not None:
-            deployments["support_small"] = self.support_small_deployment
-        return deployments
 
     def live_problem(self) -> str | None:
         for field, url, suffixes, path in (
@@ -130,7 +135,10 @@ class Settings(BaseSettings):
         if not all(name for role, name in deployments.items() if role != "decision"):
             return "Configure all required model deployment names."
         if len(set(deployments.values())) != len(deployments):
-            return "Configure a distinct deployment for each model role, including support and invoices."
+            return "Use distinct deployments for the small, frontier, router, Decision and embedding models."
+        if (self.support_small_model == SUPPORT_SMALL_MODEL
+                and model_family(self.active_small_deployment) in {"gpt-4.1", LEGACY_SMALL_MODEL}):
+            return "Configure the GPT-6-Luna deployment, not a GPT-4.1 deployment, for the small tier."
         if not valid_project_endpoint(self.foundry_project_endpoint):
             return "Set FOUNDRY_PROJECT_ENDPOINT to the approved Azure project endpoint with the demo agents."
         if self.router_deployment.lower() == "auto":

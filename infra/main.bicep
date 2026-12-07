@@ -20,7 +20,6 @@ param monitoringPublisherRoleId string
 @minLength(16)
 param demoAccessCode string
 param frontierDeployment string = 'gpt-6.1-sol'
-param smallDeployment string = 'gpt-4.1-mini'
 param supportSmallDeployment string = 'gpt-6-luna'
 param routerDeployment string = 'model-router'
 param decisionDeployment string = 'decision-1.1'
@@ -78,7 +77,7 @@ module web './modules/appservice.bicep' = {
       FOUNDRY_ENDPOINT: useNew ? newFoundry!.outputs.resourceEndpoint : foundryEndpoint
       FOUNDRY_PROJECT_ENDPOINT: useNew ? newFoundry!.outputs.projectEndpoint : foundryProjectEndpoint
       FRONTIER_DEPLOYMENT: frontierDeployment
-      SMALL_DEPLOYMENT: smallDeployment
+      SMALL_DEPLOYMENT: supportSmallDeployment
       SUPPORT_SMALL_DEPLOYMENT: supportSmallDeployment
       ROUTER_DEPLOYMENT: routerDeployment
       DECISION_DEPLOYMENT: decisionDeployment
@@ -117,7 +116,6 @@ module models './modules/models.bicep' = if (useNew || deployModels == 'true') {
   params: {
     foundryAccountName: foundryAccountName
     frontierDeployment: frontierDeployment
-    smallDeployment: smallDeployment
     supportSmallDeployment: supportSmallDeployment
     routerDeployment: routerDeployment
     decisionDeployment: decisionDeployment

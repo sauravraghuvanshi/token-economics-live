@@ -190,8 +190,12 @@ def test_luna_cutover_preserves_history_and_nonrouting_headlines(tmp_path):
     store = Recordings(cfg)
     prices = PriceBook.load(cfg.pricing_path)
     signatures = benchmark_keys(cfg, prices)
-    mini_signatures = benchmark_keys(Settings(support_small_deployment=None), prices)
+    mini_signatures = benchmark_keys(Settings(small_deployment="gpt-4.1-mini", support_small_deployment=None), prices)
     previous = mini_signatures["model_routing"]
+    assert signatures["prompt_caching"] == mini_signatures["prompt_caching"]
+    assert signatures["response_cache"] == mini_signatures["response_cache"]
+    assert signatures["retry_killswitch"] != mini_signatures["retry_killswitch"]
+    assert signatures[COMBINED_LEVER] not in {mini_signatures[COMBINED_LEVER], signatures["model_routing"]}
     base = {"started_at": "2026-12-07T10:00:00Z", "benchmark": previous}
     prompt = {**measurement(1), **base}
     mini = {**measurement(2), **base, "lever": "model_routing", "mode": DIRECT_ROUTING_MODE}

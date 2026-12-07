@@ -184,6 +184,7 @@ function portalLink() {
 function brief() {
   const page = pages[state.lever], mode = state.mode[state.lever], experiment = experiments[mode];
   if (!experiment) return;
+  if ($("mode-use").textContent !== experiment.when) $("mode-use").textContent = experiment.when;
   const agents = current().source !== "replay" && state.config.mode === "live" ? tab().agents?.[mode] : null;
   const grid = el("div", null, "brief-grid");
   for (const [index, title, copy, lane] of [
@@ -383,6 +384,24 @@ const setOptions = (select, values, active) => {
   select.value = active;
 };
 
+async function loadCombinedProjection() {
+  const { combined_result: measured } = await api("/api/demo");
+  const playback = state.combinedRun;
+  // Keep the playback label only when it is this same eligible measurement, not an earlier recording.
+  if (measured && playback?.source === "replay" && playback.done && !playback.error
+      && playback.recorded_at === measured.started_at && playback.recording_source === measured.results_source) {
+    return { ...measured, source: "replay" };
+  }
+  return measured;
+}
+
+function openCombinedComparison() {
+  selectView(true);
+  const finale = $("demo-finale");
+  finale.open = true;
+  finale.querySelector("summary").focus();
+}
+
 let boardSequence = 0;
 async function refreshBoard() {
   const root = $("scoreboard"), sequence = ++boardSequence;
@@ -390,7 +409,9 @@ async function refreshBoard() {
   try {
     const data = await api("/api/scoreboard");
     if (sequence === boardSequence && state.lever === "scoreboard" && !state.demoView) {
-      scoreboard(root, data.runs, state.config.tabs, state.projection);
+      scoreboard(root, data.runs, state.config.tabs, state.projection, {
+        loadCombined: loadCombinedProjection, openCombined: openCombinedComparison, replayOnly: state.config.mode === "replay-only",
+      });
     }
   } catch (error) {
     if (sequence === boardSequence && state.lever === "scoreboard" && !state.demoView) {

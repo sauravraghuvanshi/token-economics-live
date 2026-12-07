@@ -1,5 +1,5 @@
 import { comparisonIssue, comparisonProgress, latencyComparison, unitCost } from "./evidence.js";
-import { byId as $, comparison, el, ist, latency, num, pair, pill, sourceText, usd } from "./format.js";
+import { byId as $, comparison, el, ist, latency, num, pair, pill, sourceText } from "./format.js";
 import { modeLabel, projection } from "./render.js";
 
 const source = run => pill(run.source, sourceText(run.source, run.results_source));
@@ -189,12 +189,12 @@ export function renderDemoBoard(data, tabs, open) {
 export function renderCombined(run, saved, config, prefs) {
   const progress = $("demo-progress"), workload = $("demo-workload"), root = $("demo-combined-result");
   const result = run ? (run.done && run.kpis && !run.error
-    ? { ...run, summary: run.kpis, results_source: run.recording_source } : null) : saved;
+    ? { ...run, count: run.runCount, summary: run.kpis, results_source: run.recording_source || run.source } : null) : saved;
   const projectionRoot = $("demo-projection");
   if (!projectionRoot.firstChild || projectionRoot.summary !== result?.summary || projectionRoot.source !== result?.source) {
     projectionRoot.summary = result?.summary;
     projectionRoot.source = result?.source;
-    projectionRoot.replaceChildren(projection(result ? [result] : [], {}, prefs, true));
+    projectionRoot.replaceChildren(projection([], {}, prefs, { combined: result, combinedOnly: true }));
   }
   workload.textContent = config ? `${config.support_count} support tickets + ${config.requests.length - config.support_count} invoices · same inputs in both lanes` : "";
   const message = run?.error || comparisonProgress(run, "input").text;
@@ -215,8 +215,6 @@ export function renderCombined(run, saved, config, prefs) {
     const { control: c, candidate: a } = summary.cohorts[key];
     cohorts.append(measure(title, passCounts(c, a, c.done)));
   }
-  const spend = summary.complete ? pair(usd(summary.control.cost_usd), usd(summary.candidate.cost_usd)) : "Unavailable";
-  cohorts.append(measure("Total model spend", spend));
   const support = summary.cohorts.support.candidate;
   const mix = Object.entries(support.model_mix).map(([model, uses]) => `${model}: ${uses}`).join(" · ");
   const evidence = `${support.cache_hits} answer-cache hits · ${num(support.tokens.cached)} cached support input tokens`

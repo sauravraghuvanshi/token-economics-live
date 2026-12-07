@@ -11,7 +11,7 @@ from .dataset import COMBINED_LEVER, COMBINED_MODE, DIRECT_ROUTING_MODE, WORKLOA
 from .pricing import PriceBook
 from .prompts import ROLE_INSTRUCTIONS
 from .recordings import Recordings
-from .settings import MAX_DOCUMENT_RETRIES, SUPPORT_SMALL_MODEL, Settings
+from .settings import LEGACY_SMALL_MODEL, MAX_DOCUMENT_RETRIES, SUPPORT_SMALL_MODEL, Settings
 
 BENCHMARK_MODES = {
     "prompt_caching": "default",
@@ -25,10 +25,11 @@ HISTORY_LIMIT_PER_LEVER = 5
 def benchmark_keys(cfg: Settings, prices: PriceBook) -> dict[str, str]:
     deployments = cfg.deployments
     price_data = prices.model_dump(mode="json")
-    # Legacy support and levers independent of Luna keep the pre-Luna signature.
+    # Keep historical signatures for unchanged levers, including earlier support-only Luna routing.
+    legacy = {**deployments, "small": LEGACY_SMALL_MODEL}
     basis = {
         "version": WORKLOAD_VERSION,
-        "deployments": {role: deployment for role, deployment in deployments.items() if role != "support_small"},
+        "deployments": legacy,
         "prices": {**price_data, "chat_models": [entry for entry in price_data["chat_models"]
                                                 if entry["key"] != SUPPORT_SMALL_MODEL]},
         "support_instructions": ROLE_INSTRUCTIONS,
@@ -38,13 +39,17 @@ def benchmark_keys(cfg: Settings, prices: PriceBook) -> dict[str, str]:
         "tight_cap": str(cfg.tight_kill_switch_usd), "similarity_min": cfg.naive_similarity_threshold,
     }
     common = hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
-    routing = (common if cfg.support_small_deployment is None else
-               hashlib.sha256(json.dumps({**basis, "deployments": deployments, "prices": price_data},
-                                         sort_keys=True).encode()).hexdigest())
+    routing = invoices = common
+    if cfg.support_small_model == SUPPORT_SMALL_MODEL:
+        old_routing = {**legacy, "support_small": cfg.active_small_deployment}
+        routing = hashlib.sha256(json.dumps({**basis, "deployments": old_routing, "prices": price_data},
+                                            sort_keys=True).encode()).hexdigest()
+        invoices = hashlib.sha256(json.dumps({**basis, "deployments": deployments, "prices": price_data,
+                                              "invoice_model": SUPPORT_SMALL_MODEL}, sort_keys=True).encode()).hexdigest()
     return {
         **dict.fromkeys(BENCHMARK_MODES, common),
         "prompt_caching": f"{common}:reasoning-low" if cfg.prompt_cache_reasoning_effort == "low" else common,
-        "model_routing": routing, COMBINED_LEVER: routing,
+        "model_routing": routing, "retry_killswitch": invoices, COMBINED_LEVER: invoices,
     }
 
 

@@ -22,7 +22,7 @@ before provisioning. Set `DEPLOY_MODELS=true` **only** after checking that the
 six deployment names are unused and that you have quota. Leave it `false` to
 reuse six existing deployments; set their names via the variables in
 [`.env.example`](../.env.example). The default deploys no new Foundry account.
-`CREATE_FOUNDRY=true` opts into a separate account and project plus six deployments.
+`CREATE_FOUNDRY=true` opts into a separate account and project plus five deployments.
 
 ```powershell
 $sub = '<approved subscription ID>'
@@ -40,7 +40,7 @@ azd env set MONITORING_PUBLISHER_ROLE_ID (az role definition list --subscription
 
 Look up `Azure AI User` if the renamed `Foundry User` is not present. Set
 `COGNITIVE_SERVICES_USER_ROLE_ID` by the same lookup if the Decision endpoint
-requires it. Set the router to **Balanced** with GPT-6-Luna, GPT-4.1, and
+requires it. Set the router to **Balanced** with GPT-6-Luna and
 GPT-6.1 Sol, covered by the [pricing file](../config/pricing.json). Guided
 routing can narrow that pool, not add models; it needs GPT-6-Luna and
 GPT-6.1 Sol in the pool. If a separate operator manages Foundry, have them
@@ -91,31 +91,45 @@ directory, set `AZURE_TENANT_ID` to use an explicit Azure CLI credential.
 
 ### Upgrade an existing demo to GPT-6-Luna
 
-An existing app can deploy the new code before activating Luna. While
-`SUPPORT_SMALL_DEPLOYMENT` is unset in App Service, the support tier stays on
-the existing GPT-4.1-mini deployment and `tokecon-support-lever-small` agent.
-New Bicep environments configure Luna at provision time.
+The app and model can be released independently. An existing host explicitly
+configured for Mini stays ready while the new model and agents are staged.
+There is **no automatic fallback** to Mini if a Luna request fails.
 
-1. In the existing Foundry account, confirm quota and deploy `gpt-6-luna`
-   version `2026-09-22` as Global Standard. Record the deployment name
-   (`gpt-6-luna`, or a custom alias). Leave `SMALL_DEPLOYMENT` unchanged.
-2. Add GPT-6-Luna to the existing Model Router subset and verify that GPT-6.1
-   Sol remains in it. Keep the legacy Mini entry during rollout so the previous
-   app still works. The new app restricts the cost pool to Luna even if Mini
-   remains in the deployed subset. Do not reprovision the whole environment.
-3. Set `$env:SUPPORT_SMALL_DEPLOYMENT` to the deployment name in the
-   publishing shell only. Publish the new `tokecon-support-lever-luna` Prompt Agent with
-   `python -m scripts.sync_agents --project-endpoint '<confirmed project endpoint>' --tenant-id '<directory ID>' --agent tokecon-support-lever-luna --apply`.
-   Then verify all six current agents without `--apply`. Leave the old
-   small support agent intact for rollback.
-4. After the app is on the new web release, set `SUPPORT_SMALL_DEPLOYMENT` in
-   App Service to the same deployment name. Confirm `/readyz` now reports
-   `support_small_model: gpt-6-luna`; an enabled but broken Luna configuration
-   fails readiness rather than silently using Mini. Run **Guided pools** and **Direct dispatch**
-   while signed in. In the receipts, confirm GPT-6-Luna for routine questions
-   and GPT-6.1 Sol for hard cases, then compare accepted answers and measured
-   latency. The model change does not reset history. Existing routing and
-   combined recordings remain available as replays, not current benchmarks.
+1. In the demo's existing Foundry account, verify regional quota and deploy
+   `gpt-6-luna`, OpenAI version `2026-09-22`, as Global Standard. For example,
+   from the signed-in operator shell: `az cognitiveservices account deployment create
+   --subscription <subscription> -g <group> -n <account> --deployment-name gpt-6-luna
+   --model-name gpt-6-luna --model-format OpenAI --model-version 2026-09-22
+   --sku-name GlobalStandard --sku-capacity <approved-capacity>`. Do not replace
+   a deployment in use with a different model.
+2. [Update the existing router's model subset](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router-configure#route-to-a-subset-of-models)
+   to include Luna and GPT-6.1 Sol. Preserve capacity, filter, routing mode and
+   existing entries during staging. Allow up to five minutes for propagation.
+3. From the repository root in an authorized PowerShell 7.4+ session, preview
+   the cutover. The command checks the running app version and reads back the
+   actual Luna model and router subset; it does not start inference or update Azure.
+
+   ```powershell
+   $target = @{ Subscription = '<subscription ID>'; ResourceGroup = '<group>'; WebApp = '<app name>' }
+   .\scripts\activate-luna.ps1 @target
+   .\scripts\activate-luna.ps1 @target -Apply  # Only after reviewing the target.
+   ```
+
+   `-Apply` stages three separately named agents (`tokecon-support-lever-luna`,
+   `tokecon-invoice-baseline-luna`, `tokecon-invoice-lever-luna`), verifies all
+   six definitions, then switches both small-model settings in one update. It
+   does not provision infrastructure, grant permissions, clear history, or
+   change the spend guard.
+4. The cutover is verified only when `/readyz` reports **both**
+   `support_small_model: gpt-6-luna` and `invoice_model: gpt-6-luna`. Readiness
+   checks direct and guided support and both invoice agents with real inference.
+   In a signed-in run, inspect a routine request, a hard request, and an invoice
+   retry or Combined receipt: expect Luna, Sol, and Luna respectively. The
+   optional chat reviewer also requires Luna. Then remove GPT-4.1 and Mini from
+   this demo router's subset if dedicated to this app; guided requests already
+   exclude them after cutover. Don't delete shared deployments or edit historical
+   receipts. To roll back, restore the original two settings while the legacy
+   agents and Mini router entry are still available.
 
 ## Microsoft sign-in for the hosted demo
 
@@ -221,9 +235,9 @@ Fake server with `--source fake --latency-rounds 10` and a separate report.
 Fake timings are fixtures, not Azure latency evidence.
 
 The app must return `ok` at `/healthz`. `/readyz` returns the Live workload
-version and configured small model after all required deployments, six agents,
-and pricing are ready. When Luna is enabled, readiness exercises its named
-direct and guided agents. Neither endpoint triggers inference. The signed-in
+version and the support and invoice model families after all required deployments,
+six agents, and pricing are ready. When Luna is enabled, startup probes exercise
+both model-routing paths and both named invoice agents. Neither endpoint itself triggers inference. The signed-in
 `/api/status` provides details.
 Startup probes use managed identity and can take time after a fresh
 deployment or a role change. A code-authenticated refresh is limited to
@@ -345,9 +359,10 @@ without disabling CI.
    Press **Stop extra baseline attempts** in a separate run and check that the other
    lane still finishes.
    Set `TIGHT_KILL_SWITCH_USD` using the
-   measured spend so that tight mode stops early and hands off. First attempts
-   on the runaway invoices cost $0.0002912–$0.0003072 in calibration, so this
-   deployment uses `TIGHT_KILL_SWITCH_USD=0.00025`. It checks the budget after
+   measured spend so that tight mode stops early and hands off. On the old Mini
+   deployment, first attempts cost $0.0002912–$0.0003072 and the cap was
+   $0.00025. Measure Luna rather than assuming those numbers still apply.
+   The app checks the budget after
    a failed attempt, not partway through a model call. This tight limit can
    also stop a recoverable invoice before a second attempt.
 5. Run all ten modes five times at both default and maximum sizes. Keep both

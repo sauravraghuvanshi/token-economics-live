@@ -45,7 +45,7 @@ def decode(text):
 @pytest.fixture
 def api(tmp_path):
     settings = Settings(foundry_mode="fake", data_dir=tmp_path, demo_access_code="fixture-code",
-                        tight_kill_switch_usd=Decimal("0.0007"), support_small_deployment="gpt-6-luna")
+                        tight_kill_switch_usd=Decimal("0.00020"), support_small_deployment="gpt-6-luna")
     with TestClient(create_app(settings)) as client:
         yield client
 
@@ -143,7 +143,7 @@ def test_two_completed_runs_of_every_mode_and_replay(api, lever, mode):
         assert all(row["calls"][0]["kind"] == "embedding" for row in candidate)
     else:
         assert {call["response_model"] for row in control + candidate for call in row["calls"]
-                if call["kind"] == "chat"} == {"gpt-4.1-mini"}
+                if call["kind"] == "chat"} == {"gpt-6-luna"}
         assert len(control[2]["lever_detail"]["attempts"]) == 6
         assert control[2]["lever_detail"]["outcome"] == "safety ceiling"
         assert len(control[1]["lever_detail"]["attempts"]) == 2 and control[1]["pass"]
@@ -208,6 +208,8 @@ def test_combined_stream_records_five_matched_runs_and_replays_without_calls(api
             results = by_lane(events, lane)
             assert [r["request_id"] for r in results] == expected_ids
             assert all(r["status"] == "ok" for r in results)
+            assert {c["response_model"] for r in results if r["request_id"].startswith("inv-")
+                    for c in r["calls"] if c["kind"] == "chat"} == {"gpt-6-luna"}
             costs = sum(Decimal(c["cost_usd"]) for r in results for c in r["calls"])
             accepted = sum(r["pass"] for r in results)
             assert summary[lane]["cost_usd"] == usd(costs)
@@ -294,7 +296,7 @@ def test_public_readiness_uses_only_the_cached_live_verdict(tmp_path, monkeypatc
     probes = []
     monkeypatch.setattr(StatusProbe, "refresh", lambda probe: probes.append(probe))
     settings = Settings(foundry_mode="live", data_dir=tmp_path, demo_access_code="fixture-code",
-                        support_small_deployment=deployment,
+                        small_deployment="gpt-4.1-mini", support_small_deployment=deployment,
                         foundry_endpoint="https://fixture.services.ai.azure.com",
                         foundry_project_endpoint="https://fixture.services.ai.azure.com/api/projects/demo",
                         azure_openai_base_url="https://fixture.openai.azure.com/openai/v1/")
@@ -307,7 +309,8 @@ def test_public_readiness_uses_only_the_cached_live_verdict(tmp_path, monkeypatc
         probe.agents = dict.fromkeys((agent.name for agent in catalog(settings).values()), "ok")
         response = client.get("/readyz")
         assert response.status_code == 200
-        assert response.json() == {"mode": "live", "workload_version": WORKLOAD_VERSION, "support_small_model": family}
+        assert response.json() == {"mode": "live", "workload_version": WORKLOAD_VERSION,
+                                   "support_small_model": family, "invoice_model": family}
 
         agent = next(iter(probe.agents))
         probe.agents[agent] = "error"

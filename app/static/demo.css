@@ -75,7 +75,7 @@
 .demo-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 .demo-combined-data { border-top: 1px solid var(--line); margin-top: .57rem; }
 .demo-combined-data > p { margin-block: .46rem; }
-.demo-cohorts { grid-template-columns: repeat(3, minmax(0, 1fr)); border-block: 1px solid var(--line); padding-block: .45rem; }
+.demo-cohorts { border-block: 1px solid var(--line); padding-block: .45rem; }
 .demo-cohorts .demo-measure dd { font-size: clamp(1.08rem, 1.8vw, 1.6rem); }
 .demo-disclosure { margin-top: .68rem; border: 1px solid var(--line); border-radius: .38rem; background: var(--sheet); }
 .demo-disclosure > summary { padding: .48rem .68rem; }

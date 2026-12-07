@@ -5,7 +5,7 @@ from typing import Any
 
 from .dataset import COMBINED_LEVER
 from .prompts import ANSWER_SCHEMA, EXTRACT_SCHEMA, responses_format
-from .settings import Settings
+from .settings import SUPPORT_SMALL_MODEL, Settings
 
 SUPPORT = "Use the instructions and policy context supplied for the current CloudDesk benchmark request. Reply in English."
 INVOICE = "Follow the extraction instructions provided with the current invoice. Write any notes in English."
@@ -28,20 +28,22 @@ class AgentSpec:
 
 
 def small_support_key(cfg: Settings) -> str:
-    return "support-lever-luna" if cfg.support_small_deployment is not None else "support-lever-small"
+    return "support-lever-luna" if cfg.support_small_model == SUPPORT_SMALL_MODEL else "support-lever-small"
 
 
 def catalog(cfg: Settings) -> dict[str, AgentSpec]:
     agents = {
         "support-baseline": (cfg.frontier_deployment, "Support without the selected runtime lever."),
         "support-lever": (cfg.frontier_deployment, "Support with the selected lever, using the frontier model."),
-        small_support_key(cfg): (cfg.support_deployment, "Support with the small model after routing, or the small-only test."),
+        small_support_key(cfg): (cfg.active_small_deployment, "Support with the small model after routing, or the small-only test."),
         "support-lever-router": (cfg.router_deployment, "Support through the Foundry model router."),
-        "invoice-baseline": (cfg.small_deployment, "Invoice extraction on the retry-until-ceiling path."),
-        "invoice-lever": (cfg.small_deployment, "Invoice extraction on the bounded retry or no-retry path."),
+        "invoice-baseline": (cfg.active_small_deployment, "Invoice extraction on the retry-until-ceiling path."),
+        "invoice-lever": (cfg.active_small_deployment, "Invoice extraction on the bounded retry or no-retry path."),
     }
     return {
-        key: AgentSpec(f"tokecon-{key}", deployment, f"Token Economics Live | {description}",
+        key: AgentSpec(f"tokecon-{key}" + ("-luna" if key.startswith("invoice") and
+                                           cfg.support_small_model == SUPPORT_SMALL_MODEL else ""),
+                       deployment, f"Token Economics Live | {description}",
                        ANSWER_SCHEMA if key.startswith("support") else EXTRACT_SCHEMA,
                        SUPPORT if key.startswith("support") else INVOICE,
                        600 if key.startswith("support") else 700)

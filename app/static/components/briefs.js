@@ -42,6 +42,7 @@ const attemptSetup = [
 
 export const experiments = {
   default: {
+    when: "Choose this when many questions use the same policies but need fresh answers. A shared prefix can save input work; the model still generates each answer.",
     change: "Put the same policies first so the model can reuse them. It still answers every question.",
     watch: "Look for cache writes and reads. A warm prefix can hit on the first request. A hit still generates the answer, so it is not always faster.",
     steps: [
@@ -51,6 +52,7 @@ export const experiments = {
     ],
   },
   direct_router: {
+    when: "Choose this for fresh inputs: the ticket comes before the policies. Decision sends confident routine questions straight to the small model and the rest to the frontier model, without a second router.",
     change: "Classify once, then call the selected Foundry agent directly: the small model for confident routine requests, GPT-6.1 Sol for hard or uncertain ones. There is no second model-router step.",
     watch: "Inspect both the Decision and answer calls. Compare their full elapsed time and check zero input-cache reads and writes.",
     steps: [
@@ -60,6 +62,7 @@ export const experiments = {
     ],
   },
   foundry_router: {
+    when: "Choose this to test Foundry’s model pools on fresh inputs. Decision picks the low-cost pool for confident routine questions and the quality pool otherwise. Include the router fee and any cache writes.",
     change: "Classify the question, then use Foundry Model Router to send confident routine cases to the small model and hard or uncertain cases to GPT-6.1 Sol.",
     watch: "Check for zero cache reads in both lanes. The router can still write to cache; those charges count against routing.",
     steps: [
@@ -69,6 +72,7 @@ export const experiments = {
     ],
   },
   decision_router: {
+    when: "Choose this when tickets share a reusable policy prefix. Decision sees only the question; the selected answer model gets the policies first, so input-cache reuse can affect the cost.",
     change: "The app classifies the question before attaching policies. Only a confident small-model choice takes the cheaper route.",
     watch: "Check the selected tier, confidence and decision cost. Low confidence or a hard question goes to the frontier model.",
     steps: [
@@ -78,6 +82,7 @@ export const experiments = {
     ],
   },
   small_all: {
+    when: "Choose this to check whether the small model is good enough on its own. Every ticket gets the shared policies and the small model, even hard cases; there is no classifier or escalation.",
     counterexample: true,
     change: "Send every question to the small model, including questions that combine policies. No classifier or router is used.",
     watch: "This tests whether the cheapest route is enough. Compare passes as well as price; a quality drop is not guaranteed.",
@@ -88,6 +93,7 @@ export const experiments = {
     ],
   },
   fact_guarded: {
+    when: "Choose this for repeated questions where a fact changes the answer, such as a refund to a card versus account credit. Only matching facts reuse an answer; ambiguous questions get a fresh one.",
     change: "Reuse only when the topic and facts match. Call the answer model only on a miss or bypass, never on a hit.",
     watch: "A reworded card-refund question can reuse an answer; account credit needs a different one. Ambiguous questions bypass the cache.",
     steps: [
@@ -98,6 +104,7 @@ export const experiments = {
     ],
   },
   naive: {
+    when: "Choose this to see how a wrong hit happens. Each lookup pays for an embedding, but similar wording can return a card-refund answer for an account-credit question.",
     counterexample: true,
     change: "Reuse by similarity without checking the facts. Only a miss calls the answer model, but every lookup has a cost.",
     watch: "Card and account-credit refunds may sound alike but have different timelines. Check any reused answer for a miss.",
@@ -109,6 +116,7 @@ export const experiments = {
     ],
   },
   guardrails: {
+    when: "Choose this when another reading might fix an invoice. Allow one attempt plus up to two retries; stop sooner on success or at the token budget. Hand off unresolved invoices.",
     change: "Make up to three attempts per invoice. If the invoice still fails, stop and show a human handoff.",
     watch: "Another attempt can fix an extraction error, but the simulated currency outage needs a verified rate. Compare Attempt 3 with the baseline safety ceiling.",
     steps: [
@@ -117,6 +125,7 @@ export const experiments = {
     ],
   },
   no_retries: {
+    when: "Choose this when a person should handle the first failure. Make one attempt, with no retries; even a recoverable invoice goes to review if that attempt fails.",
     counterexample: true,
     change: "Allow one attempt per invoice. Accept invoices that pass the checks and hand off any failures.",
     watch: "Look at the recoverable invoices. Fewer calls can mean more handoffs and a higher cost per accepted invoice.",
@@ -127,6 +136,7 @@ export const experiments = {
     ],
   },
   tight: {
+    when: "Choose this when limiting spend matters more than recovering every invoice. Allow at most three attempts; after a failure, stop on repeated evidence, the token budget or the spend cap. The last paid attempt can cross the cap.",
     counterexample: true,
     change: "Add a small spend cap per invoice on top of the evidence and token limits. The app checks it after each paid attempt.",
     watch: "Look for where the cap triggers. It can stop a runaway loop, but it can also stop a recoverable invoice too soon.",
