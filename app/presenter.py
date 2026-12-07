@@ -11,7 +11,7 @@ from .dataset import COMBINED_LEVER, COMBINED_MODE, DIRECT_ROUTING_MODE, WORKLOA
 from .pricing import PriceBook
 from .prompts import ROLE_INSTRUCTIONS
 from .recordings import Recordings
-from .settings import MAX_DOCUMENT_RETRIES, Settings
+from .settings import MAX_DOCUMENT_RETRIES, SUPPORT_SMALL_MODEL, Settings
 
 BENCHMARK_MODES = {
     "prompt_caching": "default",
@@ -22,22 +22,29 @@ BENCHMARK_MODES = {
 HISTORY_LIMIT_PER_LEVER = 5
 
 
-def benchmark_key(cfg: Settings, prices: PriceBook) -> str:
+def benchmark_keys(cfg: Settings, prices: PriceBook) -> dict[str, str]:
+    deployments = cfg.deployments
+    price_data = prices.model_dump(mode="json")
+    # Preserve the pre-Luna signature for levers that do not use the support tier.
     basis = {
-        "version": WORKLOAD_VERSION, "deployments": cfg.deployments, "prices": prices.model_dump(mode="json"),
+        "version": WORKLOAD_VERSION,
+        "deployments": {role: deployment for role, deployment in deployments.items() if role != "support_small"},
+        "prices": {**price_data, "chat_models": [entry for entry in price_data["chat_models"]
+                                                if entry["key"] != SUPPORT_SMALL_MODEL]},
         "support_instructions": ROLE_INSTRUCTIONS,
         "prompt_cache_mode": cfg.prompt_cache_mode, "prompt_cache_key": cfg.prompt_cache_key,
         "decision_min": cfg.decision_confidence_min, "ceiling": cfg.safety_ceiling,
         "attempt_cap": MAX_DOCUMENT_RETRIES + 1, "token_budget": cfg.doc_token_budget,
         "tight_cap": str(cfg.tight_kill_switch_usd), "similarity_min": cfg.naive_similarity_threshold,
     }
-    return hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
-
-
-def lever_benchmark_key(cfg: Settings, signature: str, lever: str) -> str:
-    if lever == "prompt_caching" and cfg.prompt_cache_reasoning_effort == "low":
-        return f"{signature}:reasoning-low"
-    return signature
+    common = hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
+    routing = hashlib.sha256(json.dumps({**basis, "deployments": deployments, "prices": price_data},
+                                        sort_keys=True).encode()).hexdigest()
+    return {
+        **dict.fromkeys(BENCHMARK_MODES, common),
+        "prompt_caching": f"{common}:reasoning-low" if cfg.prompt_cache_reasoning_effort == "low" else common,
+        "model_routing": routing, COMBINED_LEVER: routing,
+    }
 
 
 def first_input_reads(results: list[dict[str, Any]]) -> list[bool]:
@@ -58,6 +65,7 @@ def saved_result(recording: dict[str, Any]) -> dict[str, Any]:
         "source": "replay", "results_source": recording["source"], "started_at": recording["started_at"],
         "prices_verified": started.get("prices_verified") is True,
         "earlier_policy": max(attempts, default=0) > MAX_DOCUMENT_RETRIES + 1,
+        **({"benchmark": recording["benchmark"]} if "benchmark" in recording else {}),
     }
 
 
@@ -112,7 +120,7 @@ def lever_benchmark(lever: str, mode: str, count: int, current: list[dict[str, A
             "reason": "Two strategies tied." if winners else strategies[anchor["mode"]]["reason"]}
 
 
-def evidence(recordings: Recordings, tabs: dict[str, dict[str, Any]], signature: str,
+def evidence(recordings: Recordings, tabs: dict[str, dict[str, Any]], signatures: dict[str, str],
              combined_count: int) -> dict[str, Any]:
     cfg = recordings.cfg
     own_source = "fake" if cfg.source == "fake" else "live"
@@ -120,7 +128,7 @@ def evidence(recordings: Recordings, tabs: dict[str, dict[str, Any]], signature:
     live = cfg.source == "live"
     if live:
         history = [r for r in history if r["source"] == r["results_source"] == "live"]
-    current = [r for r in history if r["benchmark"] == lever_benchmark_key(cfg, signature, r["lever"])
+    current = [r for r in history if (signature := signatures.get(r["lever"])) and r.get("benchmark") == signature
                and r["source"] == own_source]
     modes = {} if live else {key: tuple(tab["modes"]) for key, tab in tabs.items()}
     modes[COMBINED_LEVER] = (COMBINED_MODE,)
@@ -140,7 +148,9 @@ def evidence(recordings: Recordings, tabs: dict[str, dict[str, Any]], signature:
                                   current, archived) for lever, mode in preferred.items()]
     history.sort(key=lambda r: r["started_at"], reverse=True)
     latest = next((r for r in [*current, *archived] if r["lever"] == COMBINED_LEVER
-                   and r["count"] == combined_count and not r["earlier_policy"]), None)
+                   and r["count"] == combined_count and not r["earlier_policy"]
+                   and (not live or (r["results_source"] == "live"
+                                     and r.get("benchmark") == signatures[COMBINED_LEVER]))), None)
     recorded = any(r["lever"] == COMBINED_LEVER and r["count"] == combined_count for r in archived)
     hidden = {str(run_id) for run_id in cfg.demo_hidden_history_run_ids}
     counts: Counter[str] = Counter()

@@ -132,7 +132,8 @@ All deployments use **Global Standard** unless the region requires otherwise. De
 | Env var | Default deployment name | Model | Used by | Notes |
 |---|---|---|---|---|
 | `FRONTIER_DEPLOYMENT` | `gpt-6.1-sol` | GPT-6.1 Sol, or the newest GPT-5.6-family-or-later model available in your region | Control lane of tabs 1–3; frontier tier | Explicit cache breakpoints, `prompt_cache_options` and `cache_write_tokens` need the GPT-5.6 family or later on Standard deployments. Earlier models still cache automatically (set `PROMPT_CACHE_MODE=auto`) |
-| `SMALL_DEPLOYMENT` | `gpt-4.1-mini` | A small, cheap chat model | Small tier for the decision router and the trap mode; Attempts tab extractor | Must support JSON-schema structured outputs |
+| `SUPPORT_SMALL_DEPLOYMENT` | `gpt-6-luna` | GPT-6-Luna (`2026-09-22`, `OpenAI`) | Routine support routing, Small-only and Combined support | Use this family even if the deployment alias differs |
+| `SMALL_DEPLOYMENT` | `gpt-4.1-mini` | GPT-4.1-mini (`2025-04-14`, `OpenAI`) | Attempts tab extractor and fallback reviewer | Kept separate from the support model |
 | `ROUTER_DEPLOYMENT` | `model-router` | `model-router`, version `2025-11-18` | Tab 2, Foundry model router mode | Configure routing mode and a model subset (5.3). Never name any deployment `auto` |
 | `DECISION_DEPLOYMENT` | `decision-1.1` | `Microsoft-Decision-1.1`, version `1`, format `Microsoft` | Tab 2 decision router; Attempts tab reviewer | Called through the decision API, not chat completions |
 | `EMBEDDING_DEPLOYMENT` | `text-embedding-3-small` | An embeddings model | Tab 3, naive similarity mode | Only used by the trap mode |
@@ -155,13 +156,13 @@ az cognitiveservices account deployment create -g <rg> -n <foundry-account> \
   --model-version "1" --sku-name GlobalStandard --sku-capacity 1
 ```
 
-Region: choose one region where all five deployments are available (check the Foundry model availability pages and the model router supported regions). If a model is missing, deploy an available alternative, set its env var, and add its prices to `config/pricing.json`. Put the App Service in the same region as the Foundry resource.
+Region: choose one region where all six deployments are available (check the Foundry model availability pages and the model router supported regions). Set the deployment aliases in the environment and verify model prices in `config/pricing.json`. Put the App Service in the same region as the Foundry resource.
 
 ### 5.3 Model router configuration (Foundry portal, Custom settings)
 
 - Version `2025-11-18` (generally available; updated in place as models are added).
 - **Routing mode:** start with **Balanced** (default). Try **Cost** in the dry run. Changes take up to five minutes to apply.
-- **Model subset:** choose 3–5 models available in your region (for example one fast low-cost model, one mid model and one frontier model) so that every model the router can pick has a price in `config/pricing.json`. The app shows "price missing" for any routed model without a price.
+- **Model subset:** include GPT-6-Luna and GPT-6.1 Sol. The deployed subset may include other priced options, but the guided cost and quality pools narrow it to one family each. The app shows "price missing" for any routed model without a price.
 - The routing fee is charged per 1M **input** tokens on every routed request, in addition to the selected model's usage.
 - Every response's `model` field names the model that actually answered (for example `gpt-5.6-luna-2026-07-09`); use it for pricing and display.
 - Claude models need their own deployment in the same resource before the router can use them; leave them out of the subset to keep setup simple.
@@ -226,7 +227,8 @@ token-economics-live/
 | `FOUNDRY_ENDPOINT` | Yes | `https://<resource>.services.ai.azure.com` | Resource root for the decision API |
 | `AZURE_TOKEN_SCOPE` | No | `https://cognitiveservices.azure.com/.default` | Token scope for both clients |
 | `FRONTIER_DEPLOYMENT` | Yes | `gpt-6.1-sol` | Section 5.2 |
-| `SMALL_DEPLOYMENT` | Yes | `gpt-4.1-mini` | Section 5.2 |
+| `SUPPORT_SMALL_DEPLOYMENT` | Yes | `gpt-6-luna` | Direct routine support and Small-only |
+| `SMALL_DEPLOYMENT` | Yes | `gpt-4.1-mini` | Invoice extraction and fallback review |
 | `ROUTER_DEPLOYMENT` | Yes | `model-router` | Section 5.2 |
 | `DECISION_DEPLOYMENT` | Yes | `decision-1.1` | Section 5.2 |
 | `EMBEDDING_DEPLOYMENT` | Yes | `text-embedding-3-small` | Section 5.2 |
@@ -370,8 +372,8 @@ Do **not** set `temperature` or `top_p` (some reasoning models reject them). Use
 | Layout | Used by | Messages |
 |---|---|---|
 | **Customer first** (breaks the prefix) | Tab 1 control and both lanes of tab 2 Guided Foundry | `system`: `ROLE_INSTRUCTIONS` only. `user`: `"Received <ISO time> · ticket <id>\nCustomer: <message>\n\n## Policies\n\n<policies.md>"`. Guided Foundry sets explicit mode without a breakpoint on the direct baseline where supported. Do not send explicit cache controls to the router. |
-| **Customer first, no input cache** | Both lanes of tab 2 Direct dispatch | Same messages as Guided Foundry. Use explicit mode without a breakpoint on both direct frontier agents when supported. Send no explicit options to mini. |
-| **Policies first** (stable prefix) | Tab 1 candidate and both lanes of tab 2 Decision and Small-only | `system`: stable prefix. `user`: `"Customer: <message>\n\n(received <ISO time> · ticket <id>)"`. Use `prompt_cache_key = PROMPT_CACHE_KEY`. Tab 1 candidate adds an explicit breakpoint and 30-minute TTL when `PROMPT_CACHE_MODE=explicit`; Decision and Small-only omit explicit fields for older eligible models. |
+| **Customer first, no input cache** | Both lanes of tab 2 Direct dispatch | Same messages as Guided Foundry. In explicit mode send no breakpoint to either the GPT-6-Luna or GPT-6.1 Sol direct agent. |
+| **Policies first** (stable prefix) | Tab 1 candidate and both lanes of tab 2 Decision and Small-only | `system`: stable prefix. `user`: `"Customer: <message>\n\n(received <ISO time> · ticket <id>)"`. Use `prompt_cache_key = PROMPT_CACHE_KEY`. The tab 1 candidate and GPT-6-Luna calls add an explicit breakpoint and 30-minute TTL when `PROMPT_CACHE_MODE=explicit`. |
 | **Policies first, no input cache** | Tab 3: baseline and candidate generation on supported GPT Standard | Same messages in both lanes, `prompt_cache_options = {mode: explicit}` without a key or breakpoint. Older models use the customer-first layout with no cache fields; report any implicit reads or writes. |
 | **Short question only** | Tab 2 classifier for both routed modes | Decision API `state` = the customer message only (no policies) |
 
@@ -400,10 +402,10 @@ Common to every tab: a title, a one-line subtitle, a mode switch, a count select
 - **Subtitle:** "Send routine work to a cheaper model; keep hard cases on the frontier."
 - **Both lanes** use the same full policies and grading. Direct dispatch and Guided Foundry put the unique question first. For Guided Foundry, include any automatic router writes in candidate spend; withhold the verdict if either lane reads cached input or the direct baseline writes it. Pre-RAG and Small-only retain the stable policy-first layout.
 - **Control (all modes):** frontier model for every request.
-- **Mode A, Foundry Model Router:** classify the question before adding policies. A confident routine result restricts the configured router to GPT-4.1-mini; harder or uncertain questions keep the baseline's GPT-6.1 Sol in the quality pool. Pass the preview `routing_config` to the published router agent. Verify the returned mode and actual `response.model`, and include both the classifier and routing fees.
-- **Mode B, Decision router (pre-RAG):** candidate first sends only the customer message to Microsoft-Decision-1.1 with one `choice` question (Appendix C.3). If the choice is `small` with probability ≥ `DECISION_CONFIDENCE_MIN`, the small model answers; otherwise the frontier model answers. Both answer with the full policies prefix attached. Show `tier · 98% conf · 45 tok classified · $…`.
-- **Mode C, Small model for all (the trap):** candidate always uses the small model. Its purpose is to show that the cheapest model can miss and raise cost per accepted outcome.
-- **Mode D, Decision router · direct dispatch (default):** classify the short question once, then call the pinned mini or frontier answer agent directly using the same confidence gate as Mode B. Hard or uncertain requests keep the same frontier model as the baseline. Keep inputs fresh in both lanes and withhold the savings verdict if either reports cache reads or writes. Include classifier and generator time and cost, with no Model Router fee. Preserve Mode A measurements under their original strategy.
+- **Mode A, Foundry Model Router:** classify the question before adding policies. A confident routine result restricts the configured router to GPT-6-Luna; harder or uncertain questions keep the baseline's GPT-6.1 Sol in the quality pool. Pass the preview `routing_config` to the published router agent. Verify the returned mode and actual `response.model`, and include both the classifier and routing fees.
+- **Mode B, Decision router (pre-RAG):** candidate first sends only the customer message to Microsoft-Decision-1.1 with one `choice` question (Appendix C.3). If the choice is `small` with probability ≥ `DECISION_CONFIDENCE_MIN`, GPT-6-Luna answers; otherwise the frontier model answers. Both answer with the full policies prefix attached. Show `tier · 98% conf · 45 tok classified · $…`.
+- **Mode C, Small model for all (the trap):** candidate always uses GPT-6-Luna. Check whether lower token prices also lower cost per accepted outcome; do not assume a quality drop.
+- **Mode D, Decision router · direct dispatch (default):** classify the short question once, then call the pinned Luna or frontier answer agent directly using the same confidence gate as Mode B. Hard or uncertain requests keep the same frontier model as the baseline. Keep inputs fresh in both lanes and withhold the savings verdict if either reports cache reads or writes. Include classifier and generator time and cost, with no Model Router fee. Preserve older model receipts without using them as current routing benchmarks.
 - **KPIs:** Control cost per accepted · Candidate cost per accepted · Change in cost per accepted (%) · Route mix and accepted (for example `3 small / 2 frontier · 4/5 pass`).
 - **Row:** a badge with the request category (Routine, Multi-policy, Trap, Deep reasoning), model chips, `in / out` tokens, router fee or decision confidence, cost, pass or miss, and a small "expected tier: frontier" hint.
 
@@ -421,7 +423,7 @@ Common to every tab: a title, a one-line subtitle, a mode switch, a count select
 ### 11.4 Tab 4 — Attempts & kill switch
 
 - **Subtitle:** "Give fixable errors another attempt without letting failures loop."
-- **Workload:** an invoice intake agent processes the documents in `invoices.json` (Appendix B.5). **Roles per attempt:** Extractor (small model, structured JSON), Tool (a **simulated** currency converter, faulty by design for USD and EUR, labelled "simulated" on screen), Validator (deterministic code), Reviewer (Microsoft-Decision-1.1 `noul` question, only after validation passes; if `DECISION_DEPLOYMENT` is empty, the small model answers yes or no). A document is **accepted** when validation passes and the reviewer's probability is ≥ 0.7.
+- **Workload:** an invoice intake agent processes the documents in `invoices.json` (Appendix B.5). **Roles per attempt:** Extractor (GPT-4.1-mini, structured JSON), Tool (a **simulated** currency converter, faulty by design for USD and EUR, labelled "simulated" on screen), Validator (deterministic code), Reviewer (Microsoft-Decision-1.1 `noul` question, only after validation passes; if `DECISION_DEPLOYMENT` is empty, the extractor deployment answers yes or no). A document is **accepted** when validation passes and the reviewer's probability is ≥ 0.7.
 - **Validator errors** (codes): `MISSING_FIELD:<name>`, `GSTIN_FORMAT`, `LINE_MISMATCH:<index>` (|qty × unit_price − amount| > 1), `SUBTOTAL_MISMATCH` (|Σ line amounts − subtotal| > 1), `TOTAL_MISMATCH` (|subtotal + Σ taxes − total| > 1), `FX_RATE_UNAVAILABLE:<currency>`.
 - **Evidence key:** SHA-256 of the canonical JSON of the extraction's structured fields (vendor, GSTIN, invoice number, date, currency, line items, subtotal, taxes, total; **not** free-text notes) plus the sorted error codes.
 - **Control (all modes):** allow up to `SAFETY_CEILING` attempts unless an authorized presenter selects **Stop extra baseline attempts**. Let the active attempt finish; later invoices get one attempt. Keep the candidate running and exclude the stopped batch from the Scoreboard and Replay.
@@ -572,8 +574,8 @@ dependencies
 
 ## 18. Deployment
 
-1. **Prerequisites:** Azure subscription, Azure CLI, Azure Developer CLI, Python 3.12, a Foundry resource with the five deployments (section 5), and Owner or User Access Administrator rights to create role assignments.
-2. **Configure:** `azd env new tokecon-demo`, then `azd env set` for `AZURE_LOCATION`, `FOUNDRY_RESOURCE_ID`, `AZURE_OPENAI_BASE_URL`, `FOUNDRY_ENDPOINT`, the five deployment names, `FOUNDRY_USER_ROLE_ID` and optionally `COGNITIVE_SERVICES_USER_ROLE_ID` (from the commands in 5.1), and `DEMO_ACCESS_CODE`.
+1. **Prerequisites:** Azure subscription, Azure CLI, Azure Developer CLI, Python 3.12, a Foundry resource with the six deployments (section 5), and Owner or User Access Administrator rights to create role assignments.
+2. **Configure:** `azd env new tokecon-demo`, then `azd env set` for `AZURE_LOCATION`, `FOUNDRY_RESOURCE_ID`, `AZURE_OPENAI_BASE_URL`, `FOUNDRY_ENDPOINT`, the six deployment names, `FOUNDRY_USER_ROLE_ID` and optionally `COGNITIVE_SERVICES_USER_ROLE_ID` (from the commands in 5.1), and `DEMO_ACCESS_CODE`.
 3. **Provision and deploy:** `azd up`. Bicep creates the plan, web app, monitoring and the cross-resource-group role assignments on the existing Foundry resource; azd zips and deploys the app with an Oryx build (`SCM_DO_BUILD_DURING_DEPLOYMENT=true`).
 4. **App settings** (set by Bicep): every variable in 7.1 except secrets, plus `SCM_DO_BUILD_DURING_DEPLOYMENT=true` and `WEBSITES_ENABLE_APP_SERVICE_STORAGE=true`. `DEMO_ACCESS_CODE` is set as an app setting from the azd environment and never committed.
 5. **Startup command:** `gunicorn --workers 1 --worker-class uvicorn.workers.UvicornWorker --timeout 600 --bind 0.0.0.0:8000 app.main:app`. Keep one instance and one worker: the run registry is in memory.
@@ -621,7 +623,7 @@ Skeletons for `azure.yaml`, Bicep and the workflow: Appendix F.
 
 ## 21. Definition of done
 
-- [ ] `azd up` provisions and deploys from a clean clone; `/healthz` returns `ok`; the status pill is green with all five deployments `ok`.
+- [ ] `azd up` provisions and deploys from a clean clone; `/healthz` returns `ok`; the status pill is green with all six deployments `ok`.
 - [ ] No keys, connection secrets or tokens anywhere in the repo or app settings; the web app reaches Foundry with its managed identity.
 - [ ] Every tab runs N = 5–10 (tab 4: 3–6) live and streams each lane result as soon as it completes; totals equal the sum of the rows.
 - [ ] Every cost follows section 8 exactly; every row of 8.3 is a passing test; missing prices are flagged and never counted as zero.
@@ -1015,6 +1017,8 @@ Values that could be verified on 20 Nov 2026 are filled in; everything else is `
   "chat_models": [
     {"key": "gpt-6.1-sol", "match": ["gpt-6.1-sol"], "input": null, "cached_input": null, "cache_write_30m": null, "output": null,
      "source": "Azure OpenAI pricing page, GPT-6.1 Sol (short context), Global"},
+    {"key": "gpt-6-luna", "match": ["gpt-6-luna"], "input": 0.10, "cached_input": 0.01, "cache_write_30m": 0.125, "output": 0.50,
+     "source": "Azure Retail Prices API, GPT-6-Luna short context, Global Standard in West US 3, checked 7 Dec 2026"},
     {"key": "gpt-4.1-mini", "match": ["gpt-4.1-mini"], "input": null, "cached_input": null, "cache_write_30m": null, "output": null,
      "source": "Azure OpenAI pricing page, GPT-4.1-mini, Global (models before the GPT-5.6 family have no cache-write charge)"},
     {"key": "deepseek-v4.1-flash", "match": ["deepseek-v4.1-flash"], "input": 0.30, "cached_input": 0.006, "cache_write_30m": null, "output": 1.20,
@@ -1042,6 +1046,7 @@ FOUNDRY_ENDPOINT=https://<resource>.services.ai.azure.com
 AZURE_TOKEN_SCOPE=https://cognitiveservices.azure.com/.default
 FRONTIER_DEPLOYMENT=gpt-6.1-sol
 SMALL_DEPLOYMENT=gpt-4.1-mini
+SUPPORT_SMALL_DEPLOYMENT=gpt-6-luna
 ROUTER_DEPLOYMENT=model-router
 DECISION_DEPLOYMENT=decision-1.1
 EMBEDDING_DEPLOYMENT=text-embedding-3-small

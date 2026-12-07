@@ -13,6 +13,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_DOCUMENT_RETRIES = 2
+SUPPORT_SMALL_MODEL = "gpt-6-luna"
 
 
 def valid_project_endpoint(url: str) -> bool:
@@ -39,6 +40,7 @@ class Settings(BaseSettings):
     )
     frontier_deployment: str = "gpt-6.1-sol"
     small_deployment: str = "gpt-4.1-mini"
+    support_small_deployment: str = SUPPORT_SMALL_MODEL
     router_deployment: str = "model-router"
     decision_deployment: str = "decision-1.1"
     embedding_deployment: str = "text-embedding-3-small"
@@ -93,7 +95,7 @@ class Settings(BaseSettings):
         return {
             "frontier": self.frontier_deployment, "small": self.small_deployment,
             "router": self.router_deployment, "decision": self.decision_deployment,
-            "embedding": self.embedding_deployment,
+            "embedding": self.embedding_deployment, "support_small": self.support_small_deployment,
         }
 
     def live_problem(self) -> str | None:
@@ -112,8 +114,11 @@ class Settings(BaseSettings):
                 valid = False
             if not valid:
                 return f"Set {field} to the approved Azure resource endpoint."
-        if not all(name for role, name in self.deployments.items() if role != "decision"):
+        deployments = self.deployments
+        if not all(name for role, name in deployments.items() if role != "decision"):
             return "Configure all required model deployment names."
+        if len(set(deployments.values())) != len(deployments):
+            return "Configure a distinct deployment for each model role, including support and invoices."
         if not valid_project_endpoint(self.foundry_project_endpoint):
             return "Set FOUNDRY_PROJECT_ENDPOINT to the approved Azure project endpoint with the demo agents."
         if self.router_deployment.lower() == "auto":

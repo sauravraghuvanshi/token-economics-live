@@ -311,7 +311,7 @@ def create_app(config: Settings | None = None, client: ModelClient | None = None
             for row in demo.workload(COMBINED_LEVER)
         ]
         try:
-            results = evidence(demo.recordings, TABS, demo.benchmark, len(workload))
+            results = evidence(demo.recordings, TABS, demo.benchmarks, len(workload))
         except (OSError, ValueError, KeyError, TypeError) as error:
             LOG.error("Demo evidence could not be loaded (%s).", type(error).__name__)
             raise HTTPException(503, "Demo evidence could not be loaded.") from None

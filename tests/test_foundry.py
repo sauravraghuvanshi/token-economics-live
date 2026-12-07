@@ -1,6 +1,7 @@
 import asyncio
 import json
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from decimal import Decimal
 
 import httpx
@@ -9,7 +10,7 @@ import pytest
 from app.agents import catalog
 from app.calls import CallSession
 from app.dataset import COMBINED_LEVER, COMBINED_MODE, DIRECT_ROUTING_MODE, load_dataset
-from app.fake import FIXTURES
+from app.fake import FIXTURES, FakeClient
 from app.foundry import CallContext, LiveClient, ModelError
 from app.guards import SpendWindow
 from app.levers.model_routing import route
@@ -19,6 +20,7 @@ from app.pricing import PriceBook
 from app.prompts import ANSWER_SCHEMA, EXTRACT_SCHEMA
 from app.runs import Demo, Run
 from app.settings import Settings
+from app.status import StatusProbe
 
 
 @asynccontextmanager
@@ -198,12 +200,14 @@ async def test_combined_generation_preserves_named_agents_for_each_workload_and_
     agents = catalog(settings)
     calls = [
         ("rc-01", "control", ANSWER_SCHEMA, "support-baseline"),
-        ("rc-01", "candidate", ANSWER_SCHEMA, "support-lever-small"),
+        ("rc-01", "candidate", ANSWER_SCHEMA, "support-lever-luna"),
         ("mr-03", "candidate", ANSWER_SCHEMA, "support-lever"),
         ("inv-03", "control", EXTRACT_SCHEMA, "invoice-baseline"),
         ("inv-03", "candidate", EXTRACT_SCHEMA, "invoice-lever"),
     ]
     expected = iter(agents[name] for _, _, _, name in calls)
+    assert agents["support-lever-luna"].deployment == "gpt-6-luna"
+    assert agents["invoice-baseline"].deployment == agents["invoice-lever"].deployment == "gpt-4.1-mini"
 
     def respond(request):
         spec = next(expected)
@@ -233,11 +237,11 @@ async def test_foundry_router_sends_preview_controls_and_verifies_paid_selection
     prices = PriceBook.load(FIXTURES / "pricing.json")
     spend = SpendWindow(tmp_path / "spend.json", Decimal("2"))
     settings_by_question = {
-        "When does the trial end?": ("small", 0.98, "cost", "gpt-4.1-mini-2025-04-14"),
+        "When does the trial end?": ("small", 0.98, "cost", "gpt-6-luna-2026-09-22"),
         "Can I bypass login and get a prorated refund?": ("frontier", 0.98, "quality", "gpt-6.1-sol-2026-09-29"),
         "Would that also apply here?": ("small", 0.61, "quality", "gpt-6.1-sol-2026-09-29"),
     }
-    ranking_pool = {"cost": ["gpt-4.1-mini"], "quality": ["gpt-6.1-sol"]}
+    ranking_pool = {"cost": ["gpt-6-luna"], "quality": ["gpt-6.1-sol"]}
     selected = None
     invalid = None
     posted = []
@@ -275,10 +279,13 @@ async def test_foundry_router_sends_preview_controls_and_verifies_paid_selection
             if invalid is None:
                 assert sent["input"] == baseline_input
         selection = {} if invalid == "no-mode" else {"model_router_details": {"mode": mode}}
+        usage = {"input_tokens": 3600, "output_tokens": 120}
+        if mode == "cost" and invalid is None:
+            usage["input_tokens_details"] = {"cache_write_tokens": 3074}
         return httpx.Response(200, json={
-            "id": f"resp_{len(posted)}", "model": "gpt-6.1-sol" if invalid == "outside-pool" else model,
+            "id": f"resp_{len(posted)}", "model": "gpt-4.1-mini-2025-04-14" if invalid == "outside-pool" else model,
             "status": "completed", "agent_reference": sent["agent_reference"],
-            "usage": {"input_tokens": 3600, "output_tokens": 120},
+            "usage": usage,
             "model_selection_details": selection,
             "output": [{"type": "message", "role": "assistant", "content": [
                 {"type": "output_text", "text": "answer"},
@@ -298,6 +305,9 @@ async def test_foundry_router_sends_preview_controls_and_verifies_paid_selection
             assert detail["router_mode"] == calls.calls[1]["routing_mode"] == mode
             assert [call["kind"] for call in calls.calls] == ["decision", "router"]
             assert Decimal(detail["routing_fee_usd"]) > 0 and Decimal(detail["classification_cost_usd"]) > 0
+            if mode == "cost":
+                assert calls.calls[1]["usage"]["cache_write"] == 3074
+                assert Decimal(calls.calls[1]["cost_usd"]) == Decimal("0.00100085")
         for invalid in ("no-mode", "outside-pool"):
             calls = CallSession(live, prices, CallContext("model_routing", "foundry_router", "candidate", "dynamic"),
                                 spend)
@@ -311,15 +321,36 @@ async def test_foundry_router_sends_preview_controls_and_verifies_paid_selection
     assert len(posted) == 13
 
 
-@pytest.mark.parametrize(("tier", "confidence", "agent_key"), [
-    ("small", 0.98, "support-lever-small"),
-    ("small", 0.61, "support-lever"),
-    ("frontier", 0.98, "support-lever"),
+async def test_readiness_rejects_a_router_still_returning_mini(tmp_path):
+    cfg = Settings(foundry_mode="live", data_dir=tmp_path)
+
+    class OldPool(FakeClient):
+        async def invoke(self, kind, deployment, body, ctx):
+            reply = await super().invoke(kind, deployment, body, ctx)
+            if kind == "router":
+                assert ctx == CallContext("model_routing", "foundry_router", "candidate", "status")
+                assert body["extra_body"]["routing_config"]["models"] == ["gpt-6-luna"]
+                return replace(reply, model="gpt-4.1-mini-2025-04-14")
+            return reply
+
+    probe = StatusProbe(Demo(cfg, load_dataset(), PriceBook.load(cfg.pricing_path), OldPool(cfg)), None)
+    await probe.check()
+    assert probe.deployments[cfg.support_small_deployment] == "ok"
+    assert probe.deployments[cfg.router_deployment] == "error"
+    assert "did not confirm the cost routing pool" in probe.detail
+
+
+@pytest.mark.parametrize(("tier", "confidence", "agent_key", "selected_model"), [
+    ("small", 0.98, "support-lever-luna", "gpt-6-luna-2026-09-22"),
+    ("small", 0.61, "support-lever", "gpt-6.1-sol-2026-09-29"),
+    ("frontier", 0.98, "support-lever", "gpt-6.1-sol-2026-09-29"),
+    ("small", 0.98, "support-lever-luna", "gpt-4.1-mini-2025-04-14"),
 ])
-async def test_direct_routing_calls_decision_then_the_pinned_answer_agent(tier, confidence, agent_key):
+async def test_direct_routing_calls_decision_then_the_pinned_answer_agent(tier, confidence, agent_key, selected_model):
     settings = Settings(azure_openai_base_url="https://example.openai.azure.com/openai/v1/",
                         foundry_endpoint="https://example.services.ai.azure.com",
-                        foundry_project_endpoint="https://example.services.ai.azure.com/api/projects/example")
+                        foundry_project_endpoint="https://example.services.ai.azure.com/api/projects/example",
+                        support_small_deployment="custom-luna-alias")
     agents = catalog(settings)
     specs = iter((agents["support-baseline"], agents[agent_key]))
     bodies = []
@@ -339,12 +370,11 @@ async def test_direct_routing_calls_decision_then_the_pinned_answer_agent(tier, 
         assert sent["agent_reference"] == {"type": "agent_reference", "name": spec.name, "version": "7"}
         assert "Foundry-Features" not in request.headers and "routing_config" not in sent
         assert "prompt_cache_key" not in sent and "prompt_cache_breakpoint" not in json.dumps(sent["input"])
-        assert sent.get("prompt_cache_options") == (
-            {"mode": "explicit"} if spec.deployment == settings.frontier_deployment else None
-        )
+        assert sent["prompt_cache_options"] == {"mode": "explicit"}
         bodies.append(sent["input"])
         return httpx.Response(200, json={
-            "id": f"resp_{len(bodies)}", "model": spec.deployment, "status": "completed",
+            "id": f"resp_{len(bodies)}", "model": settings.frontier_deployment if len(bodies) == 1 else selected_model,
+            "status": "completed",
             "agent_reference": sent["agent_reference"], "usage": {"input_tokens": 2100, "output_tokens": 120},
         })
 
@@ -354,10 +384,18 @@ async def test_direct_routing_calls_decision_then_the_pinned_answer_agent(tier, 
         for lane in ("control", "candidate"):
             ctx = CallContext("model_routing", DIRECT_ROUTING_MODE, lane, "subject")
             calls = CallSession(live, prices, ctx, None)
-            _, detail = await route(calls, settings, "Full policy corpus", question, "now", "ticket")
             if lane == "candidate":
+                if selected_model.startswith("gpt-4.1-mini"):
+                    with pytest.raises(ModelError, match="Expected GPT-6-Luna"):
+                        await route(calls, settings, "Full policy corpus", question, "now", "ticket")
+                    assert calls.calls[-1]["response_model"] == selected_model and calls.cost > 0
+                    continue
+                reply, detail = await route(calls, settings, "Full policy corpus", question, "now", "ticket")
+                assert reply.model == detail["answer_model"] == selected_model
                 assert [call["kind"] for call in calls.calls] == ["decision", "chat"]
                 assert Decimal(detail["classification_cost_usd"]) > 0 and "routing_fee_usd" not in detail
+            else:
+                await route(calls, settings, "Full policy corpus", question, "now", "ticket")
 
     assert steps == ["answer", "decision", "answer"]
     assert bodies[0] == bodies[1]

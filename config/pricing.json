@@ -8,6 +8,8 @@
   "chat_models": [
     {"key": "gpt-6.1-sol", "match": ["gpt-6.1-sol"], "input": 2.00, "cached_input": 0.10, "cache_write_30m": 2.50, "output": 10.00,
      "source": "https://prices.azure.com/api/retail/prices — Azure OpenAI GPT6 6.1-sol ShortCo Inp / Cd Inp / Cd Wr / Opt Std Gl"},
+    {"key": "gpt-6-luna", "match": ["gpt-6-luna"], "input": 0.10, "cached_input": 0.01, "cache_write_30m": 0.125, "output": 0.50,
+     "source": "https://prices.azure.com/api/retail/prices — West US 3 Azure OpenAI GPT6 6-luna ShortCo Inp / Cd Inp / Cd Wr / Opt Std Gl (checked 2026-12-07)"},
     {"key": "gpt-4.1-mini", "match": ["gpt-4.1-mini"], "input": 0.40, "cached_input": 0.10, "cache_write_30m": null, "output": 1.60,
      "source": "https://prices.azure.com/api/retail/prices — Azure OpenAI gpt 4.1 mini Inp / cached Inp / Outp glbl"},
     {"key": "gpt-4.1", "match": ["gpt-4.1"], "input": 2.00, "cached_input": 0.50, "cache_write_30m": null, "output": 8.00,

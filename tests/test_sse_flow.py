@@ -113,11 +113,12 @@ def test_two_completed_runs_of_every_mode_and_replay(api, lever, mode):
     elif mode == "foundry_router":
         assert all(row["lever_detail"]["routing_fee_usd"] for row in candidate)
         assert {call["response_model"] for row in candidate for call in row["calls"] if call["kind"] == "router"} == {
-            "gpt-4.1-mini", "gpt-6.1-sol",
+            "gpt-6-luna", "gpt-6.1-sol",
         }
     elif mode in {"decision_router", DIRECT_ROUTING_MODE}:
         assert candidate[2]["lever_detail"]["tier"] == "frontier"
         assert candidate[0]["lever_detail"]["tier"] == "small"
+        assert candidate[0]["lever_detail"]["answer_model"] == "gpt-6-luna"
         assert len(candidate[0]["calls"][0]["sent"]["state"]) < 150
         if mode == DIRECT_ROUTING_MODE:
             assert all(row["pass"] and [call["kind"] for call in row["calls"]] == ["decision", "chat"]
@@ -128,6 +129,7 @@ def test_two_completed_runs_of_every_mode_and_replay(api, lever, mode):
                 assert tokens["cached"] == tokens["cache_write"] == 0
     elif mode == "small_all":
         assert control[2]["pass"] and not candidate[2]["pass"] and not candidate[4]["pass"]
+        assert {row["lever_detail"]["answer_model"] for row in candidate} == {"gpt-6-luna"}
     elif mode == "fact_guarded":
         assert all(row["pass"] for row in candidate)
         assert [row["request_id"] for row in candidate if not row["calls"]] == ["rc-02", "rc-05", "rc-08", "rc-09"]
@@ -140,6 +142,8 @@ def test_two_completed_runs_of_every_mode_and_replay(api, lever, mode):
         assert {row["request_id"] for row in candidate if row["lever_detail"].get("wrong_hit")} >= {"rc-03", "rc-06"}
         assert all(row["calls"][0]["kind"] == "embedding" for row in candidate)
     else:
+        assert {call["response_model"] for row in control + candidate for call in row["calls"]
+                if call["kind"] == "chat"} == {"gpt-4.1-mini"}
         assert len(control[2]["lever_detail"]["attempts"]) == 6
         assert control[2]["lever_detail"]["outcome"] == "safety ceiling"
         assert len(control[1]["lever_detail"]["attempts"]) == 2 and control[1]["pass"]
@@ -216,7 +220,8 @@ def test_combined_stream_records_five_matched_runs_and_replays_without_calls(api
         for key in ("rc-01", "mr-03"):
             assert [c["kind"] for c in optimized[key]["calls"]] == ["decision", "chat"]
             assert [c["kind"] for c in baseline[key]["calls"]] == ["chat"]
-        assert optimized["rc-01"]["calls"][1]["response_model"] == "gpt-4.1-mini"
+        assert optimized["rc-01"]["calls"][1]["response_model"] == "gpt-6-luna"
+        assert optimized["rc-01"]["totals"]["tokens"]["cache_write"] > 0
         assert optimized["mr-03"]["calls"][1]["response_model"] == "gpt-6.1-sol"
         assert optimized["mr-03"]["totals"]["tokens"]["cached"] == 0
         assert summary["cohorts"]["support"]["candidate"]["tokens"]["cached"] > 0
@@ -321,7 +326,7 @@ async def test_live_comparisons_do_not_overlap_readiness_inference(tmp_path):
 
     class HeldProbe(FakeClient):
         async def invoke(self, kind, deployment, body, ctx):
-            if ctx.lever == "status":
+            if ctx.request_id == "status":
                 checking.set()
                 await release.wait()
             else:
@@ -405,8 +410,8 @@ def test_stop_blocks_future_baseline_retries_without_replacing_evidence(tmp_path
     ("response_cache", "fact_guarded", "rc-01", "candidate", "cache_write_tokens", False),
     ("model_routing", "foundry_router", "mr-01", "control", "cache_write_tokens", False),
     ("model_routing", "foundry_router", "mr-03", "candidate", "cached_tokens", False),
-    ("model_routing", "foundry_router", "mr-03", "candidate", "cache_write_tokens", True),
-    ("model_routing", DIRECT_ROUTING_MODE, "mr-03", "candidate", "cache_write_tokens", False),
+    ("model_routing", "foundry_router", "mr-01", "candidate", "cache_write_tokens", True),
+    ("model_routing", DIRECT_ROUTING_MODE, "mr-01", "candidate", "cache_write_tokens", False),
     (COMBINED_LEVER, COMBINED_MODE, "rc-01", "control", "cached_tokens", False),
 ])
 def test_input_cache_meters_control_isolated_verdict(tmp_path, lever, mode, request_id, lane, meter, comparable):

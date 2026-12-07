@@ -19,10 +19,10 @@ User. No model API key is used.
 Use the approved subscription, location and Foundry account. Locate the exact
 model versions and deployments listed in the [specification](../Instruction.md)
 before provisioning. Set `DEPLOY_MODELS=true` **only** after checking that the
-five deployment names are unused and that you have quota. Leave it `false` to
-reuse five existing deployments; set their names via the five variables in
+six deployment names are unused and that you have quota. Leave it `false` to
+reuse six existing deployments; set their names via the variables in
 [`.env.example`](../.env.example). The default deploys no new Foundry account.
-`CREATE_FOUNDRY=true` opts into a separate account and project plus five deployments.
+`CREATE_FOUNDRY=true` opts into a separate account and project plus six deployments.
 
 ```powershell
 $sub = '<approved subscription ID>'
@@ -40,9 +40,9 @@ azd env set MONITORING_PUBLISHER_ROLE_ID (az role definition list --subscription
 
 Look up `Azure AI User` if the renamed `Foundry User` is not present. Set
 `COGNITIVE_SERVICES_USER_ROLE_ID` by the same lookup if the Decision endpoint
-requires it. Set the router to **Balanced** with GPT-4.1-mini, GPT-4.1, and
+requires it. Set the router to **Balanced** with GPT-6-Luna, GPT-4.1, and
 GPT-6.1 Sol, covered by the [pricing file](../config/pricing.json). Guided
-routing can narrow that pool, not add models; V6.4 needs GPT-4.1-mini and
+routing can narrow that pool, not add models; it needs GPT-6-Luna and
 GPT-6.1 Sol in the pool. If a separate operator manages Foundry, have them
 apply those settings and allow time for them to take effect.
 
@@ -87,6 +87,26 @@ still have to pass; Inspect shows raw extraction and arithmetic evidence
 separately. Use `scripts.sync_agents` without `--apply` to verify the live
 definitions without editing them. For local Live runs in a nondefault Azure
 directory, set `AZURE_TENANT_ID` to use an explicit Azure CLI credential.
+
+### Upgrade an existing demo to GPT-6-Luna
+
+1. In the existing Foundry account, confirm quota and deploy `gpt-6-luna`
+   version `2026-09-22` as Global Standard. Use `gpt-6-luna` as the deployment
+   name, or set `SUPPORT_SMALL_DEPLOYMENT` to the same alias in App Service
+   and in the publishing shell. Leave `SMALL_DEPLOYMENT` (invoices) unchanged.
+2. Add GPT-6-Luna to the existing Model Router subset and verify that GPT-6.1
+   Sol remains in it. Keep the legacy Mini entry during rollout so the previous
+   app still works. The new app restricts the cost pool to Luna even if Mini
+   remains in the deployed subset. Do not reprovision the whole environment.
+3. Publish only the new `tokecon-support-lever-luna` Prompt Agent with
+   `python -m scripts.sync_agents --project-endpoint '<confirmed project endpoint>' --tenant-id '<directory ID>' --agent tokecon-support-lever-luna --apply`.
+   Then verify all six current agents without `--apply` before releasing the
+   web package. Leave the old small support agent intact for rollback.
+4. After the new web release is ready, run **Guided pools** and **Direct dispatch**
+   while signed in. In the receipts, confirm GPT-6-Luna for routine questions
+   and GPT-6.1 Sol for hard cases, then compare accepted answers and measured
+   latency. The model change does not reset history. Existing routing and
+   combined recordings remain available as replays, not current benchmarks.
 
 ## Microsoft sign-in for the hosted demo
 
@@ -192,7 +212,8 @@ Fake server with `--source fake --latency-rounds 10` and a separate report.
 Fake timings are fixtures, not Azure latency evidence.
 
 The app must return `ok` at `/healthz`. `/readyz` returns the Live workload
-version after all five models, six agents, and pricing are ready. Neither
+version after all six deployments, six agents, and pricing are ready. It
+exercises the selected Luna model on the named direct and guided agents. Neither
 endpoint triggers inference. The signed-in `/api/status` provides details.
 Startup probes use managed identity and can take time after a fresh
 deployment or a role change. A code-authenticated refresh is limited to
@@ -268,7 +289,7 @@ az rest --method get --url "https://management.azure.com${router}?api-version=20
 ```
 
 Proceed when authorization has propagated and the router reports `Succeeded`
-with GPT-4.1-mini and GPT-6.1 Sol in its pool. Then enable
+with GPT-6-Luna and GPT-6.1 Sol in its pool. Then enable
 publishing and trigger a fresh run:
 
 ```powershell
@@ -413,7 +434,7 @@ detail for the same experiment and restores its Scoreboard.
   response-cache misses still generate (and similarity checks add an embedding
   call), and attempt limits help repeated failures rather than early passes.
 - **Decision router · direct dispatch** calls Decision once and sends the
-  answer request straight to the selected mini or frontier agent. Unlike guided
+  answer request straight to the selected Luna or frontier agent. Unlike guided
   pools, it does not call the Model Router after choosing the tier. It uses the
   same fresh question and full policies in both lanes. Both classification and
   generation count; hard and uncertain cases keep the frontier model. Reads or

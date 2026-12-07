@@ -11,7 +11,9 @@ from playwright.sync_api import Browser, Cookie, Locator, Page, Request, Respons
 
 from app.dataset import DIRECT_ROUTING_MODE
 from app.guards import save_json
+from app.levers.model_routing import model_family
 from app.presenter import BENCHMARK_MODES
+from app.settings import SUPPORT_SMALL_MODEL
 
 
 def sign_in(browser: Browser, base_url: str) -> list[Cookie]:
@@ -176,12 +178,16 @@ def verify_fake_mode(page: Page, title: str, mode: str, count: int, code: str | 
         expect(candidate("pc-01").get_by_text(re.compile(r"\d written"))).to_be_visible()
         expect(candidate("pc-02").get_by_text(re.compile(r"\d cached"))).to_be_visible()
     elif mode == "foundry_router":
+        expect(candidate("mr-01").locator(".receipt-model")).to_have_text("gpt-6-luna")
+        expect(candidate("mr-03").locator(".receipt-model")).to_have_text("gpt-6.1-sol")
         expect(candidate("mr-01").get_by_text("Routing fee", exact=False)).to_be_visible()
         expect(candidate("mr-01").get_by_text("Low-cost pool", exact=False)).to_be_visible()
         expect(candidate("mr-03").get_by_text("Quality pool", exact=False)).to_be_visible()
         expect(page.locator("#kpis").get_by_text("2 models", exact=True)).to_be_visible()
         expect(page.locator("#readout")).to_contain_text("Input-cache reads: 0 → 0; writes: 0 → 0.")
     elif mode in {"decision_router", DIRECT_ROUTING_MODE}:
+        expect(candidate("mr-01").locator(".receipt-model")).to_have_text("gpt-6-luna")
+        expect(candidate("mr-03").locator(".receipt-model")).to_have_text("gpt-6.1-sol")
         expect(candidate("mr-01").get_by_text("small recommendation", exact=False)).to_be_visible()
         expect(candidate("mr-03").get_by_text("frontier recommendation", exact=False)).to_be_visible()
         if mode == DIRECT_ROUTING_MODE:
@@ -189,6 +195,7 @@ def verify_fake_mode(page: Page, title: str, mode: str, count: int, code: str | 
             expect(page.locator("#readout")).to_contain_text("Input-cache reads: 0 → 0; writes: 0 → 0.")
             expect(candidate("mr-01").get_by_text("Routing fee", exact=False)).to_have_count(0)
     elif mode == "small_all":
+        expect(candidate("mr-03").locator(".receipt-model")).to_have_text("gpt-6-luna")
         expect(candidate("mr-03").get_by_text("✕ Miss", exact=True)).to_be_visible()
     elif mode == "fact_guarded":
         expect(page.locator("#readout")).to_contain_text("Input-cache reads: 0 → 0; writes: 0 → 0.")
@@ -632,6 +639,10 @@ def latency_sample(page: Page, tab: dict, lever: str, mode: str, source: str,
             expected_calls = ["decision", "chat"] if lane == "candidate" else ["chat"]
             if any([call["kind"] for call in row["calls"]] != expected_calls for row in rows):
                 problems.append(f"{lane}: the run did not dispatch directly to the answer agent.")
+            expected_models = {"small": SUPPORT_SMALL_MODEL, "frontier": "gpt-6.1-sol"}
+            if any(model_family(row["lever_detail"].get("answer_model", "")) !=
+                   expected_models.get(row["lever_detail"].get("tier")) for row in rows):
+                problems.append(f"{lane}: the routing receipt did not confirm the Luna or Sol model for its tier.")
         if source == "live" and any(
             not call.get("raw_usage") or call["cost_usd"] is None
             or (call["kind"] in {"chat", "router"}

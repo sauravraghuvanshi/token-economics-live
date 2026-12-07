@@ -4,6 +4,7 @@ import pytest
 
 from app.fake import FIXTURES
 from app.pricing import PriceBook, percentage
+from app.settings import ROOT
 from app.usage import Usage
 
 
@@ -36,6 +37,17 @@ def test_unknown_rate_is_not_free_and_only_required_for_nonzero_usage():
     assert book.bill("chat", "unknown", Usage(10, completion=2)).cost is None
     book.cache_write_additive = True
     assert book.bill("chat", "gpt-6.1-sol", Usage(3600, cache_write=3074, completion=150)).cost == D("0.016085")
+
+
+def test_luna_dated_receipt_uses_global_standard_rates_and_separate_router_fee():
+    book = PriceBook.load(ROOT / "config" / "pricing.json")
+    bill = book.bill("router", "gpt-6-luna-2026-09-22",
+                     Usage(prompt=3600, cached=1024, cache_write=2048, completion=120, reasoning=40))
+    assert not bill.missing
+    assert [D(line["cost_usd"]) for line in bill.lines] == [
+        D("0.0000528"), D("0.00001024"), D("0.000256"), D("0.00006"), D("0.000504"),
+    ]
+    assert bill.cost == D("0.00088304")
 
 
 @pytest.mark.parametrize("kind", ["embedding", "decision", "chat"])

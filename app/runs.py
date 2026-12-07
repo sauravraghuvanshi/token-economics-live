@@ -19,7 +19,7 @@ from .levers.model_routing import route
 from .levers.prompt_caching import answer
 from .levers.response_cache import ResponseCache
 from .levers.retry_killswitch import document
-from .presenter import benchmark_key, first_input_reads, lever_benchmark_key
+from .presenter import benchmark_keys, first_input_reads
 from .pricing import PriceBook, usd
 from .recordings import Recordings
 from .settings import Settings
@@ -101,7 +101,7 @@ class Demo:
         self.active: asyncio.Task | None = None
         self.active_run_id: str | None = None
         self.missing: set[str] = set()
-        self.benchmark = benchmark_key(settings, prices)
+        self.benchmarks = benchmark_keys(settings, prices)
 
     @property
     def busy(self) -> bool:
@@ -186,7 +186,7 @@ class Demo:
                 "run_id": run.id, "lever": run.lever, "mode": run.mode, "count": run.count,
                 "source": run.source, "results_source": run.source, "started_at": run.started_at,
                 "summary": summary, "workload_version": WORKLOAD_VERSION,
-                "benchmark": lever_benchmark_key(self.settings, self.benchmark, run.lever),
+                "benchmark": self.benchmarks[run.lever],
                 "prices_verified": self.prices_verified, "earlier_policy": False,
                 "first_input_reads": first_input_reads(run.results),
             })
@@ -302,6 +302,7 @@ class Demo:
                     self.recordings.save({
                         "schema": 1, "workload_version": WORKLOAD_VERSION, "lever": run.lever,
                         "mode": run.mode, "count": run.count,
+                        "benchmark": self.benchmarks[run.lever],
                         "source": run.source, "started_at": run.started_at, "summary": run.summary,
                         "events": [*run.events, final_event],
                     })

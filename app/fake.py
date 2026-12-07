@@ -7,7 +7,7 @@ from typing import Any
 
 from .dataset import COMBINED_LEVER
 from .foundry import CallContext, Reply
-from .settings import ROOT, Settings
+from .settings import ROOT, SUPPORT_SMALL_MODEL, Settings
 
 FIXTURES = ROOT / "tests" / "fixtures"
 
@@ -23,8 +23,10 @@ class FakeClient:
 
     async def invoke(self, kind: str, deployment: str, body: dict[str, Any], ctx: CallContext) -> Reply:
         await asyncio.sleep(0.011 if ctx.lane == "control" else 0.007)
-        small = deployment == self.settings.small_deployment
-        model = "gpt-4.1-mini" if small else "gpt-6.1-sol"
+        model = {
+            self.settings.small_deployment: "gpt-4.1-mini",
+            self.settings.support_small_deployment: SUPPORT_SMALL_MODEL,
+        }.get(deployment, "gpt-6.1-sol")
         request = ctx.request_id
         if kind == "embedding":
             vector = self.samples["vectors"].get(request, [0, 0, 0, 0, 0, 1])
@@ -43,7 +45,7 @@ class FakeClient:
         routing = body.get("extra_body", {}).get("routing_config")
         if kind == "router" and routing:
             model = routing["models"][-1]
-            small = model == "gpt-4.1-mini"
+        small = model == SUPPORT_SMALL_MODEL
         if schema == "invoice":
             fixture = self.invoices[request]
             value = fixture["corrected"] if ctx.attempt > 1 and fixture.get("corrected") else fixture["first"]
@@ -67,8 +69,8 @@ class FakeClient:
             self.warm_deployments.add(deployment)
         if cache_key and warm:
             sample = "small_read" if small else "read"
-        elif cache_key and not small and "prompt_cache_options" in body["extra_body"]:
-            sample = "write"
+        elif cache_key and "prompt_cache_options" in body["extra_body"]:
+            sample = "small_write" if small else "write"
         else:
             sample = "small" if small else "uncached"
         return Reply(model, json.dumps(answer, ensure_ascii=False), self.samples[sample],

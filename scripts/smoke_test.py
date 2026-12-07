@@ -13,7 +13,8 @@ import httpx
 
 from app.agents import catalog
 from app.dataset import DIRECT_ROUTING_MODE, WORKLOAD_VERSION, load_dataset
-from app.settings import Settings
+from app.levers.model_routing import model_family
+from app.settings import SUPPORT_SMALL_MODEL, Settings
 
 MODEL_KINDS = {"chat", "router", "embedding", "decision"}
 INVOICES = {row.id: row.expected for row in load_dataset().invoices}
@@ -161,6 +162,13 @@ def validate_run(client, lever, mode, count, source, check_stories, safety_check
                 failures.append("A saved answer still triggered generation.")
         if lever != "retry_killswitch" and control["accepted"] != count:
             failures.append("The support baseline did not accept every request.")
+        if lever == "model_routing":
+            for row in rows:
+                tier = row["lever_detail"].get("tier")
+                model = row["lever_detail"].get("answer_model", "")
+                expected_family = {"small": SUPPORT_SMALL_MODEL, "frontier": "gpt-6.1-sol"}.get(tier)
+                if expected_family is None or model_family(model) != expected_family:
+                    failures.append(f"{row['request_id']} {row['lane']}: expected {expected_family}, got {model!r}.")
         if mode in {"default", "foundry_router", "decision_router", DIRECT_ROUTING_MODE, "fact_guarded"}:
             if candidate_summary["accepted"] != count:
                 failures.append("The recommended support path did not accept every request.")
@@ -180,10 +188,8 @@ def validate_run(client, lever, mode, count, source, check_stories, safety_check
                         or calls[1].get("routing_mode") != detail.get("router_mode")
                         or not calls[1].get("response_model") or calls[1]["response_model"] != detail.get("answer_model")):
                     failures.append(f"{r['request_id']}: expected a billed classifier and confirmed routed answer.")
-            models = {re.sub(r"-\d{4}-\d{2}-\d{2}$", "", c["response_model"].lower())
-                      for r in candidate for c in r["calls"] if c["kind"] == "router" and c.get("response_model")}
-            if len(models) < 2 or {r["lever_detail"].get("router_mode") for r in candidate} != {"cost", "quality"}:
-                failures.append("The answer workload did not use both routing pools and at least two model families.")
+            if {r["lever_detail"].get("router_mode") for r in candidate} != {"cost", "quality"}:
+                failures.append("The answer workload did not use both routing pools.")
         elif mode in {"decision_router", DIRECT_ROUTING_MODE}:
             for key in ("mr-03/candidate", "mr-05/candidate", "mr-07/candidate", "mr-09/candidate"):
                 see(key, lambda r: r["tier"] == "frontier", f"Decision router did not escalate {key}.")
@@ -276,11 +282,11 @@ def main():
         expected = set(config["deployments"].values())
         expected_agents = {spec.name for spec in catalog(Settings()).values()}
         if opts.source == "live" and (
-            len(expected) != 5 or set(status["deployments"]) != expected
+            len(expected) != 6 or set(status["deployments"]) != expected
             or set(status.get("agents", {})) != expected_agents
             or not status["prices_verified"] or status["missing_prices"]
         ):
-            raise SystemExit("Live smoke requires five responding deployments, six active agents and verified prices.")
+            raise SystemExit("Live smoke requires six responding deployments, six active agents and verified prices.")
         expected_modes = {"default", "foundry_router", "decision_router", DIRECT_ROUTING_MODE, "small_all",
                           "fact_guarded", "naive", "guardrails", "no_retries", "tight"}
         configured_modes = {mode for tab in config["tabs"].values() for mode in tab["modes"]}

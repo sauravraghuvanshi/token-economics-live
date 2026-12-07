@@ -100,7 +100,7 @@ class ResponseCache:
         detail: dict[str, Any] = {"cache_action": "bypass"}
         entry = None
         if mode == "fact_guarded":
-            deployment = (f"decision:{self.cfg.small_deployment}:{self.cfg.frontier_deployment}"
+            deployment = (f"decision:{self.cfg.support_small_deployment}:{self.cfg.frontier_deployment}"
                           if generate is not None else self.cfg.frontier_deployment)
             resolved = build_cache_key(text, self.patterns, self.prefix_hash, deployment)
             if resolved:

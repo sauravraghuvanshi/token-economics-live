@@ -8,6 +8,7 @@ from .agents import AgentSpec
 from .foundry import CallContext, LiveClient, ModelError
 from .grading import parse_answer
 from .guards import SpendLimit
+from .levers.model_routing import confirm_router_selection, confirm_support_small, router_controls
 from .prompts import ANSWER_SCHEMA
 from .runs import Demo
 
@@ -46,18 +47,32 @@ class StatusProbe:
                                                                "instructions": "Does the state say OK?"}}}
             elif kind == "embedding":
                 body = {"input": ["ok"]}
-            elif role == "frontier" and self.demo.settings.prompt_cache_reasoning_effort == "low":
-                # Verify the override on the pinned Responses path, not on Chat Completions.
-                agent_context = CallContext("prompt_caching", "default", "control", ctx.request_id)
+            elif role in {"support_small", "router"} or (
+                role == "frontier" and self.demo.settings.prompt_cache_reasoning_effort == "low"
+            ):
+                lever, mode, lane = {
+                    "support_small": ("model_routing", "small_all", "candidate"),
+                    "router": ("model_routing", "foundry_router", "candidate"),
+                    "frontier": ("prompt_caching", "default", "control"),
+                }[role]
+                agent_context = CallContext(lever, mode, lane, ctx.request_id)
                 body = {"messages": [{"role": "user", "content": 'Return "OK", no policy IDs and decision "inform".'}],
                         "response_format": ANSWER_SCHEMA}
+                if role == "router":
+                    body["extra_body"] = router_controls("cost")
+                elif role == "support_small" and self.demo.settings.prompt_cache_mode == "explicit":
+                    body["extra_body"] = {"prompt_cache_options": {"mode": "explicit"}}
             else:
                 body = {"messages": [{"role": "user", "content": "Reply OK."}], "max_completion_tokens": 16}
             try:
                 reply = await calls.invoke(kind, name, body, context=agent_context)
-                if agent_context is not None and parse_answer(reply.result) is None:
-                    raise ModelError("The Prompt caching agent did not complete its readiness response.")
                 self.demo.missing.update(m for c in calls.calls for m in c.get("missing_prices", []))
+                if role == "router":
+                    confirm_router_selection(reply, "cost")
+                elif role == "support_small":
+                    confirm_support_small(reply)
+                if agent_context is not None and parse_answer(reply.result) is None:
+                    raise ModelError("The Foundry agent did not complete its readiness response.")
                 calls.report(None)
                 return (name, "ok", "")
             except (ModelError, SpendLimit) as error:
@@ -87,8 +102,9 @@ class StatusProbe:
 
     @property
     def live_ready(self) -> bool:
-        return (self.demo.settings.source == "live" and not self.problem and self.foundry_ok
-                and len(self.deployments) == 5 and len(self.agents) == 6
+        cfg = self.demo.settings
+        return (cfg.source == "live" and not self.problem and self.foundry_ok
+                and len(self.deployments) == len(cfg.deployments) and len(self.agents) == 6
                 and self.demo.prices_verified and not self.demo.missing)
 
     def payload(self) -> dict[str, Any]:

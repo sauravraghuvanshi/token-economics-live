@@ -3,6 +3,7 @@
   "write": {"prompt_tokens": 3600, "prompt_tokens_details": {"cache_write_tokens": 3074}, "completion_tokens": 150},
   "read": {"prompt_tokens": 3600, "prompt_tokens_details": {"cached_tokens": 3074}, "completion_tokens": 150},
   "small": {"prompt_tokens": 3600, "completion_tokens": 120},
+  "small_write": {"prompt_tokens": 3600, "prompt_tokens_details": {"cache_write_tokens": 3074}, "completion_tokens": 120},
   "small_read": {"prompt_tokens": 3600, "prompt_tokens_details": {"cached_tokens": 3072}, "completion_tokens": 120},
   "embedding": {"prompt_tokens": 21, "total_tokens": 21},
   "decision": {"input_tokens": 45, "output_tokens": 2},

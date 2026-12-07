@@ -31,7 +31,7 @@ def catalog(cfg: Settings) -> dict[str, AgentSpec]:
     agents = {
         "support-baseline": (cfg.frontier_deployment, "Support without the selected runtime lever."),
         "support-lever": (cfg.frontier_deployment, "Support with the selected lever, using the frontier model."),
-        "support-lever-small": (cfg.small_deployment, "Support with the small model after routing, or the small-only test."),
+        "support-lever-luna": (cfg.support_small_deployment, "Support with GPT-6-Luna after routing, or the small-only test."),
         "support-lever-router": (cfg.router_deployment, "Support through the Foundry model router."),
         "invoice-baseline": (cfg.small_deployment, "Invoice extraction on the retry-until-ceiling path."),
         "invoice-lever": (cfg.small_deployment, "Invoice extraction on the bounded retry or no-retry path."),
@@ -54,9 +54,9 @@ def lane_keys(lever: str, mode: str) -> dict[str, tuple[str, ...]]:
     elif mode == "foundry_router":
         candidate = ("support-lever-router",)
     elif mode == "small_all":
-        candidate = ("support-lever-small",)
+        candidate = ("support-lever-luna",)
     else:
-        candidate = ("support-lever-small", "support-lever")
+        candidate = ("support-lever-luna", "support-lever")
     return {"control": ("support-baseline",), "candidate": candidate}
 
 

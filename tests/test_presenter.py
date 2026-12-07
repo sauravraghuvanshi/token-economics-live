@@ -2,10 +2,13 @@ import json
 from uuid import uuid4
 
 from app.dataset import COMBINED_LEVER, COMBINED_MODE, DIRECT_ROUTING_MODE, WORKLOAD_VERSION
-from app.presenter import evidence, lever_benchmark, lever_benchmark_key, representative
+from app.presenter import benchmark_keys, evidence, lever_benchmark, representative
+from app.pricing import PriceBook
 from app.recordings import Recordings
 from app.runs import TABS
 from app.settings import Settings
+
+SIGNATURES = dict.fromkeys((*TABS, COMBINED_LEVER), "current")
 
 
 def measurement(number, change="-20", *, reads=None, source="live", **summary):
@@ -67,18 +70,18 @@ def test_live_routing_prefers_direct_dispatch_without_relabeling_guided_history(
     guided = {**measurement(1, "-40", reads=[False, False]), "lever": "model_routing", "mode": "foundry_router",
               "benchmark": "current", "started_at": "2026-12-07T10:00:00Z"}
     store.add_demo_run(guided)
-    live = evidence(store, TABS, "current", 16)
+    live = evidence(store, TABS, SIGNATURES, 16)
     assert (live["benchmarks"][1]["mode"], live["benchmarks"][1]["result"]) == (DIRECT_ROUTING_MODE, None)
     assert live["history"] == [guided]
 
     offline = Recordings(Settings(replay_only=True, data_dir=tmp_path))
-    saved = evidence(offline, TABS, "current", 16)["benchmarks"][1]
+    saved = evidence(offline, TABS, SIGNATURES, 16)["benchmarks"][1]
     assert saved["mode"] == "foundry_router" and saved["result"]["source"] == "replay"
 
     direct = {**guided, **measurement(2, "-20", reads=[False, False]), "lever": "model_routing",
               "mode": DIRECT_ROUTING_MODE, "started_at": "2026-12-07T11:00:00Z"}
     store.add_demo_run(direct)
-    live = evidence(store, TABS, "current", 16)
+    live = evidence(store, TABS, SIGNATURES, 16)
     assert live["benchmarks"][1]["result"] == direct and live["benchmarks"][1]["samples"] == 1
     assert live["history"] == [direct, guided]
 
@@ -113,14 +116,14 @@ def test_live_history_does_not_promote_playback_or_synthetic_rows(tmp_path):
                                {"event": "run_completed"}]})
         assert store.read(lever, mode)["source"] == "live"
 
-    live = evidence(store, TABS, "current", 16)
+    live = evidence(store, TABS, SIGNATURES, 16)
     assert live["history"] == [measured, previous]
     assert [row["result"] for row in live["benchmarks"]] == [None, None, None, measured]
     assert live["combined_recording_available"] and live["combined_result"]["source"] == "replay"
     assert store.demo_history() == [fake, replay, measured, previous]
 
     offline = Recordings(Settings(replay_only=True, data_dir=tmp_path))
-    recorded = evidence(offline, TABS, "current", 16)["history"]
+    recorded = evidence(offline, TABS, SIGNATURES, 16)["history"]
     assert {row["mode"] for row in recorded if row["lever"] == "response_cache"} >= {"naive"}
     assert any(row["mode"] == "tight" for row in recorded)
     assert all(row["source"] == "replay" and row["results_source"] == "live" for row in recorded)
@@ -134,11 +137,11 @@ def test_history_excludes_only_the_configured_id_without_editing_evidence(tmp_pa
     excluded = {**measurement(2), **base, "run_id": excluded_id}
     store.add_demo_run(neighbor)
     store.add_demo_run(excluded)
-    before = evidence(store, TABS, "current", 16)
+    before = evidence(store, TABS, SIGNATURES, 16)
 
     monkeypatch.setenv("DEMO_HIDDEN_HISTORY_RUN_IDS", json.dumps([excluded_id]))
     filtered = Recordings(Settings(foundry_mode="live", data_dir=tmp_path))
-    assert evidence(filtered, TABS, "current", 16) == {**before, "history": [neighbor]}
+    assert evidence(filtered, TABS, SIGNATURES, 16) == {**before, "history": [neighbor]}
     assert filtered.demo_history() == [excluded, neighbor]
 
 
@@ -153,7 +156,7 @@ def test_history_shows_five_newest_visible_rows_per_lever_without_capping_headli
     for row in reversed(rows):
         store.add_demo_run(row)
 
-    result = evidence(store, TABS, "current", 16)
+    result = evidence(store, TABS, SIGNATURES, 16)
     for lever, expected in (("prompt_caching", rows[1:6]), ("model_routing", rows[9:14])):
         assert [r for r in result["history"] if r["lever"] == lever] == list(reversed(expected))
     assert [r["result"] for r in result["benchmarks"][:2]] == [rows[0], rows[7]]
@@ -163,16 +166,52 @@ def test_history_shows_five_newest_visible_rows_per_lever_without_capping_headli
 def test_low_reasoning_restarts_only_the_prompt_caching_benchmark(tmp_path):
     cfg = Settings(foundry_mode="live", data_dir=tmp_path, prompt_cache_reasoning_effort="low")
     store = Recordings(cfg)
-    base = {"started_at": "2026-12-07T10:00:00Z", "benchmark": "current"}
+    prices = PriceBook.load(cfg.pricing_path)
+    signatures = benchmark_keys(cfg, prices)
+    old = benchmark_keys(cfg.model_copy(update={"prompt_cache_reasoning_effort": "default"}), prices)
+    base = {"started_at": "2026-12-07T10:00:00Z", "benchmark": old["prompt_caching"]}
     old_cache = {**measurement(1), **base}
     new_cache = {**measurement(2), **base, "started_at": "2026-12-07T10:01:00Z",
-                 "benchmark": lever_benchmark_key(cfg, "current", "prompt_caching")}
-    routing = {**measurement(3), **base, "lever": "model_routing", "mode": DIRECT_ROUTING_MODE}
+                 "benchmark": signatures["prompt_caching"]}
+    routing = {**measurement(3), **base, "lever": "model_routing", "mode": DIRECT_ROUTING_MODE,
+               "benchmark": old["model_routing"]}
     for row in (old_cache, new_cache, routing):
         store.add_demo_run(row)
 
-    updated = evidence(store, TABS, "current", 16)
+    updated = evidence(store, TABS, signatures, 16)
     assert updated["history"] == [new_cache, routing, old_cache]
     prompt, route, *_ = updated["benchmarks"]
     assert (prompt["result"], prompt["samples"]) == (new_cache, 1)
     assert (route["result"], route["samples"]) == (routing, 1)
+
+
+def test_luna_cutover_preserves_history_and_nonrouting_headlines(tmp_path):
+    cfg = Settings(foundry_mode="live", data_dir=tmp_path)
+    store = Recordings(cfg)
+    prices = PriceBook.load(cfg.pricing_path)
+    signatures = benchmark_keys(cfg, prices)
+    previous = signatures["response_cache"]
+    base = {"started_at": "2026-12-07T10:00:00Z", "benchmark": previous}
+    prompt = {**measurement(1), **base}
+    mini = {**measurement(2), **base, "lever": "model_routing", "mode": DIRECT_ROUTING_MODE}
+    for row in (prompt, mini):
+        store.add_demo_run(row)
+    combined = {**measurement(3), "schema": 1, "lever": COMBINED_LEVER, "mode": COMBINED_MODE,
+                "count": 16, "started_at": base["started_at"],
+                "events": [{"event": "run_started", "data": {"run_id": "mini-combined"}},
+                           {"event": "run_completed"}]}
+    store.save(combined)
+
+    before_run = evidence(store, TABS, signatures, 16)
+    assert before_run["history"] == [mini, prompt]
+    assert [row["result"] for row in before_run["benchmarks"][:2]] == [prompt, None]
+    assert before_run["combined_result"] is None and before_run["combined_recording_available"]
+    assert store.read(COMBINED_LEVER, COMBINED_MODE) == combined
+
+    luna = {**mini, "run_id": "luna", "started_at": "2026-12-07T10:01:00Z",
+            "benchmark": signatures["model_routing"]}
+    store.add_demo_run(luna)
+    rerun = evidence(store, TABS, signatures, 16)
+    routed = rerun["benchmarks"][1]
+    assert (routed["result"], routed["samples"]) == (luna, 1)
+    assert rerun["history"] == [luna, mini, prompt]

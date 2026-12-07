@@ -170,7 +170,7 @@ jobs:
                   jq -e --arg sha "$GITHUB_SHA" '.commit == $sha' >/dev/null &&
                 curl -fsS --max-time 10 "$SITE_URL/readyz" |
                   jq -e --arg version "$WORKLOAD_VERSION" '.workload_version == $version and .mode == "live"' >/dev/null; then
-              printf '[%s](%s) is live with verified prices, five models, and six agents.\n' \
+              printf '[%s](%s) is live with verified prices, six deployments, and six agents.\n' \
                 "$WORKLOAD_VERSION" "$SITE_URL" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi

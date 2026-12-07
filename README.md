@@ -92,7 +92,7 @@ change the Scoreboard. Combined Replay is enabled only when a recording exists.
 | Experiment | Without the lever | With the lever | What to watch |
 |---|---|---|---|
 | Prompt caching | The question comes before the shared policies, so the leading text changes. | Put the shared policies first so the model can reuse the stable prefix. Every answer is still generated. | Watch cache reads and writes while asking about invoice reissues, audit logs, and seats. |
-| Model routing | Send every question to the frontier model. | Guided Foundry routing sends routine questions to GPT-4.1-mini and harder ones to GPT-6.1 Sol. | Compare a billing-date question with a multi-part service-credit calculation. Inspect the model that actually answered and the cost of choosing it. |
+| Model routing | Send every question to GPT-6.1 Sol. | Send confident routine questions to GPT-6-Luna and hard or uncertain questions to GPT-6.1 Sol. | Compare a billing-date question with a multi-part service-credit calculation. Inspect the model that actually answered and the cost of choosing it. |
 | Response caching | Generate each answer from scratch. | Replay a saved answer only when the topic and relevant facts match. Grade it again against the new question. | A reworded card refund can reuse an answer; an account-credit refund cannot. **Naive similarity** shows what goes wrong when wording alone decides. |
 | Attempts & kill switch | Allow up to six attempts per invoice, even if the FX error repeats. | The **Three-attempt guardrail** allows up to three attempts per invoice, or fewer if the token budget is reached. The handoff shows the blocker and input needed. | Contrast a recoverable OCR error with a simulated currency outage. **Stop extra baseline attempts** lets the current attempt finish and keeps the lever lane running. |
 
@@ -133,7 +133,7 @@ These historical guardrail recordings used a four-attempt cap; new guardrail run
 | Single attempt | 4/6 → 2/6 | Recoverable invoices were handed off as expected |
 | Tight kill switch | 4/6 → 2/6 | The spend limit stopped processing after failed first attempts |
 
-Guided Foundry used GPT-4.1-mini for six answers and GPT-6.1 Sol for four in
+These historical Guided Foundry runs used GPT-4.1-mini for six answers and GPT-6.1 Sol for four in
 every full-size round; the default split was three and two. Full-size support
 batches took 32.58–63.77 seconds. In the separate Decision router mode, one
 default-size run cost 3.62% more despite preserving all five answers.
@@ -174,8 +174,11 @@ answer call. A response-cache hit skips the answer agent entirely.
 
 | Workload | Without the lever | With the lever |
 |---|---|---|
-| Support | `tokecon-support-baseline` | `tokecon-support-lever`, `tokecon-support-lever-small`, `tokecon-support-lever-router` |
+| Support | `tokecon-support-baseline` | `tokecon-support-lever`, `tokecon-support-lever-luna`, `tokecon-support-lever-router` |
 | Invoices | `tokecon-invoice-baseline` | `tokecon-invoice-lever` |
+
+GPT-6-Luna replaces GPT-4.1-mini only in the support routing tier. Invoice
+extraction keeps GPT-4.1-mini. Replays retain the models that originally ran.
 
 ## Technology
 
@@ -198,7 +201,7 @@ mobile. These checks do not call Foundry.
 
 When enabled, a successful push or manual run against current `main` publishes
 the tested ZIP to the existing App Service. The job verifies the deployed
-commit, health, five model deployments, six agents, and pricing readiness.
+commit, health, six model deployments, six agents, and pricing readiness.
 GitHub uses a branch-scoped OIDC credential and an app-scoped managed identity;
 the workflow doesn't need a publish profile, client secret, or demo access
 code. Public liveness, readiness, and build checks let releases verify a
@@ -238,7 +241,7 @@ $env:REPLAY_DIR = 'replays'
 ## Azure configuration and deployment
 
 For a new environment, use the [Azure deployment guide](docs/operator-guide.md#azure-configuration-and-deployment)
-to confirm regional quota, configure the five model deployments, provision
+to confirm regional quota, configure the six model deployments, provision
 App Service and Key Vault with Bicep, and publish the six Foundry agents. The
 guide also covers [hosted access and readiness](docs/operator-guide.md#hosted-access-and-readiness),
 [live acceptance checks](docs/operator-guide.md#verify-real-usage-and-dry-run-the-demo),

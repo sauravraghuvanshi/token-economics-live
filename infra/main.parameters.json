@@ -17,6 +17,7 @@
     "demoAccessCode": {"value": "${DEMO_ACCESS_CODE}"},
     "frontierDeployment": {"value": "${FRONTIER_DEPLOYMENT=gpt-6.1-sol}"},
     "smallDeployment": {"value": "${SMALL_DEPLOYMENT=gpt-4.1-mini}"},
+    "supportSmallDeployment": {"value": "${SUPPORT_SMALL_DEPLOYMENT=gpt-6-luna}"},
     "routerDeployment": {"value": "${ROUTER_DEPLOYMENT=model-router}"},
     "decisionDeployment": {"value": "${DECISION_DEPLOYMENT=decision-1.1}"},
     "embeddingDeployment": {"value": "${EMBEDDING_DEPLOYMENT=text-embedding-3-small}"},
