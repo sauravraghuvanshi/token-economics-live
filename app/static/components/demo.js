@@ -133,12 +133,12 @@ export function renderDemoHistory(root, rows, tabs, lever) {
       root.append(el("p", "Loading run history…", "demo-note"));
       return;
     }
-    root.append(el("p", "No completed measurements or recordings yet.", "demo-note"));
+    root.append(el("p", "No runs in this history yet.", "demo-note"));
     return;
   }
   const group = el("div", null, "table-wrap");
   group.setAttribute("role", "region");
-  group.setAttribute("aria-label", `${tabs[lever]?.title || "Combined"} measurements and recordings`);
+  group.setAttribute("aria-label", `${tabs[lever]?.title || "Combined"} run history`);
   group.tabIndex = 0;
   const table = el("table"), head = el("thead"), row = el("tr"), body = el("tbody");
   const labels = ["Strategy", "Batch", "Cost per accepted", "Average latency", "Accepted", "Time and source"];

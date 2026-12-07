@@ -206,14 +206,15 @@ def create_app(config: Settings | None = None, client: ModelClient | None = None
                 raise HTTPException(422, "Configure a Decision deployment to run the combined comparison.")
             if body.count != len(demo.workload(COMBINED_LEVER)):
                 raise HTTPException(422, "Run the full combined workload.")
-            return {"run_id": demo.start(body.lever, body.mode, body.count).id}
-        if body.mode == "tight" and demo.settings.tight_kill_switch_usd is None:
-            raise HTTPException(422, "The tight budget is not configured.")
-        lowest, highest = ((3, 6) if body.lever == "retry_killswitch" else
-                           (demo.settings.min_request_count, demo.settings.max_request_count))
-        if not lowest <= body.count <= highest:
-            raise HTTPException(422, f"Choose between {lowest} and {highest} requests.")
-        return {"run_id": demo.start(body.lever, body.mode, body.count).id}
+        else:
+            if body.mode == "tight" and demo.settings.tight_kill_switch_usd is None:
+                raise HTTPException(422, "The tight budget is not configured.")
+            lowest, highest = ((3, 6) if body.lever == "retry_killswitch" else
+                               (demo.settings.min_request_count, demo.settings.max_request_count))
+            if not lowest <= body.count <= highest:
+                raise HTTPException(422, f"Choose between {lowest} and {highest} requests.")
+        probe: StatusProbe = request.app.state.probe
+        return {"run_id": demo.start(body.lever, body.mode, body.count, after_probe=probe.in_flight()).id}
 
     @api.post("/api/runs/{run_id}/stop-baseline")
     async def stop_baseline(request: Request, run_id: UUID, code: AccessHeader = None) -> dict[str, bool]:

@@ -8,6 +8,7 @@ from typing import Any
 
 from .dataset import COMBINED_LEVER, COMBINED_MODE, WORKLOAD_VERSION
 from .pricing import PriceBook
+from .prompts import ROLE_INSTRUCTIONS
 from .recordings import Recordings
 from .settings import MAX_DOCUMENT_RETRIES, Settings
 
@@ -22,6 +23,7 @@ BENCHMARK_MODES = {
 def benchmark_key(cfg: Settings, prices: PriceBook) -> str:
     basis = {
         "version": WORKLOAD_VERSION, "deployments": cfg.deployments, "prices": prices.model_dump(mode="json"),
+        "support_instructions": ROLE_INSTRUCTIONS,
         "prompt_cache_mode": cfg.prompt_cache_mode, "prompt_cache_key": cfg.prompt_cache_key,
         "decision_min": cfg.decision_confidence_min, "ceiling": cfg.safety_ceiling,
         "attempt_cap": MAX_DOCUMENT_RETRIES + 1, "token_budget": cfg.doc_token_budget,
@@ -106,12 +108,17 @@ def evidence(recordings: Recordings, tabs: dict[str, dict[str, Any]], signature:
     cfg = recordings.cfg
     own_source = "fake" if cfg.source == "fake" else "live"
     history = recordings.demo_history()
+    live = cfg.source == "live"
+    if live:
+        history = [r for r in history if r["source"] == r["results_source"] == "live"]
     current = [r for r in history if r["benchmark"] == signature and r["source"] == own_source]
-    modes = {**{key: tuple(tab["modes"]) for key, tab in tabs.items()}, COMBINED_LEVER: (COMBINED_MODE,)}
+    modes = {} if live else {key: tuple(tab["modes"]) for key, tab in tabs.items()}
+    modes[COMBINED_LEVER] = (COMBINED_MODE,)
     archived = [saved_result(recording) for lever, options in modes.items() for mode in options
                 if (recording := recordings.read(lever, mode))]
-    tracked = {r["run_id"] for r in history}
-    history.extend(r for r in archived if r["run_id"] not in tracked)
+    if not live:
+        tracked = {r["run_id"] for r in history}
+        history.extend(r for r in archived if r["run_id"] not in tracked)
     if cfg.replay_only:
         history = [{**r, "source": "replay"} for r in history if r["results_source"] == "live"]
         current = [{**r, "source": "replay"} for r in current]

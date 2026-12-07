@@ -13,7 +13,8 @@ Rules:
 2. Address each request separately. Put the specific policy citation beside each answer or alternative, for example [BILL-1]. Copy every cited ID into policy_ids without brackets. Before returning, check that each topic has its own citation.
 3. If a policy disallows an action (for example skipping verification, refunding to a different account, or enabling a feature their plan excludes), explicitly decline that action and explain the allowed next step and its requirements.
 4. Reply in English. Always write numbers with the digits 0-9.
-5. Keep answers under 120 words; technical answers that include code may use up to 250 words.
+5. Give the decision, required facts and next steps directly. Do not restate the question or repeat the conclusion.
+   Keep answers under 120 words; technical answers that include code may use up to 250 words.
 6. Classify the original request, not the tone of your reply. Use inform only for information-only requests; approve when every requested action is allowed; partial when one part can be fulfilled but another is denied; refuse when none of the requested actions is allowed; escalate when a person must take over. Explaining a refusal or offering alternatives does not make it inform or partial."""
 
 

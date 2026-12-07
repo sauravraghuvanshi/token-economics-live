@@ -1,6 +1,7 @@
-from app.dataset import WORKLOAD_VERSION
-from app.presenter import lever_benchmark, representative
+from app.dataset import COMBINED_LEVER, COMBINED_MODE, WORKLOAD_VERSION
+from app.presenter import evidence, lever_benchmark, representative
 from app.recordings import Recordings
+from app.runs import TABS
 from app.settings import Settings
 
 
@@ -69,3 +70,33 @@ def test_history_preserves_prior_completed_runs_and_deduplicates(tmp_path):
     store.add_demo_run(measurement(9))
     assert store.demo_history() == [*(measurement(i) for i in range(9, 2, -1)), other_size, fake]
     assert store.scoreboard() == []
+
+
+def test_live_history_does_not_promote_playback_or_synthetic_rows(tmp_path):
+    store = Recordings(Settings(foundry_mode="live", data_dir=tmp_path))
+    base = {"started_at": "2026-12-07T10:00:00Z", "benchmark": "current"}
+    measured = {**measurement(1), **base, "lever": "retry_killswitch", "mode": "guardrails", "count": 6}
+    replay = {**measurement(2), **base, "source": "replay"}
+    fake = {**measurement(3, source="fake"), **base}
+    previous = {**measurement(4), **base, "benchmark": "previous"}
+    for row in (previous, measured, replay, fake):
+        store.add_demo_run(row)
+
+    for lever, mode, count in (("response_cache", "naive", 10), ("retry_killswitch", "tight", 6),
+                               (COMBINED_LEVER, COMBINED_MODE, 16)):
+        store.save({**measurement(5), **base, "schema": 1, "lever": lever, "mode": mode, "count": count,
+                    "events": [{"event": "run_started", "data": {"run_id": f"saved-{lever}"}},
+                               {"event": "run_completed"}]})
+        assert store.read(lever, mode)["source"] == "live"
+
+    live = evidence(store, TABS, "current", 16)
+    assert live["history"] == [measured, previous]
+    assert [row["result"] for row in live["benchmarks"]] == [None, None, None, measured]
+    assert live["combined_recording_available"] and live["combined_result"]["source"] == "replay"
+    assert store.demo_history() == [fake, replay, measured, previous]
+
+    offline = Recordings(Settings(replay_only=True, data_dir=tmp_path))
+    recorded = evidence(offline, TABS, "current", 16)["history"]
+    assert {row["mode"] for row in recorded if row["lever"] == "response_cache"} >= {"naive"}
+    assert any(row["mode"] == "tight" for row in recorded)
+    assert all(row["source"] == "replay" and row["results_source"] == "live" for row in recorded)

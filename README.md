@@ -42,10 +42,9 @@ When the [Microsoft sign-in gate](docs/operator-guide.md#microsoft-sign-in-for-t
 is enabled, choose a work or school account in the demo's Entra directory.
 The app opens in **Demo Mode**. **Expand** a lever to show its cost per accepted
 outcome, measured latency, strategy, and quality verdict. Opening another lever
-hides the first. Use **View History** for past measurements or **Open experiment**
-to run or replay the comparison.
-**Best Outcome** is reserved for comparable savings that held quality; archived
-or non-qualifying measurements are shown as current outcomes.
+hides the first. In Live mode, **View History** shows only measured Live runs,
+not replay-only entries. Use **Open experiment** to run or replay the comparison.
+**Best Outcome** is reserved for comparable savings that held quality.
 
 Switch to **Self-Drive Mode** for the full setup, implementation guidance,
 receipts, and Scoreboard, without changing your selected experiment or its result.
@@ -65,11 +64,14 @@ size, select **Run**, and enter the code provided by the demo operator.
 
 1. Pick a lever and read **Without the lever**, **With the lever**, and **What to look for**. Start with **Prompt caching**, which changes only the prompt layout.
 2. Replay or run the comparison. Progress counts each input once, after both lanes report. Open **Inspect** to see why it passed or failed, what the model returned, and each call's measured latency and billed usage.
-3. Use **How to implement** for the selected mode's implementation steps. Open **Scoreboard** to compare spend and latency across modes; the experiment receipts retain the full pass counts.
+3. Use **How to implement** for the selected mode's implementation steps. Open **Scoreboard** to compare cost per accepted outcome, its change, and average latency across modes. The experiment still shows total model cost and pass counts.
 
 A lever can lower cost without lowering latency. Prefix hits still generate an
 answer, routing adds classification, response-cache misses still call the model,
 and attempt limits help repeated failures, not invoices that already pass early.
+Both views show the same latency for the same run. See the
+[browser latency check](docs/operator-guide.md#hosted-access-and-readiness) for
+repeating each lever in both views without filtering out slower samples.
 
 The [included recordings](replays/) cover all nine modes at full size.
 [Play them offline](#replay-a-live-recording-offline), or use the hosted app to

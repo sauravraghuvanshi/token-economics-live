@@ -173,12 +173,31 @@ For a manual run, enter the code in the app's access dialog after selecting
 **Run**. Use only a private terminal or the vault to retrieve the value.
 Don't put it in chat or on a slide. Replay doesn't require the code.
 
+For ten latency samples per lever in **each** view, keep the
+`DEMO_ACCESS_CODE` setup above and run this command in the `try` block:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.browser_test --base-url $url --source live --channel msedge --sign-in `
+    --latency-rounds 10 --latency-report .data\lever-latency-live.json
+```
+
+The report contains 80 individual comparisons of the four recommended
+strategies, their run IDs, lane latencies and pass counts. It checks that both
+views use the same measurements and fails if a run ties, slows down, or loses
+quality. It does not rerun or discard a bad sample. Hosted runs use the existing
+rolling-hour spend cap and may require several budget windows; if the app
+rejects a run with 429, repeat the command with the same report after the
+budget recovers. To exercise the same checks without inference, use the local
+Fake server with `--source fake --latency-rounds 10` and a separate report.
+Fake timings are fixtures, not Azure latency evidence.
+
 The app must return `ok` at `/healthz`. `/readyz` returns the Live workload
 version after all five models, six agents, and pricing are ready. Neither
 endpoint triggers inference. The signed-in `/api/status` provides details.
 Startup probes use managed identity and can take time after a fresh
 deployment or a role change. A code-authenticated refresh is limited to
-once per minute.
+once per minute. A comparison waits for an in-flight probe to finish before
+the first input so probe calls do not compete with either lane.
 
 ## GitHub Actions releases
 
@@ -360,17 +379,22 @@ detail for the same experiment and restores its Scoreboard.
   The best qualifying strategy has the lowest median unit-cost change across
   its latest five matched runs, and the card shows the real run nearest that
   median. Ties and non-qualifying comparisons show a current measurement, not a
-  winner. Saved recordings are labelled Replay; older four-attempt runs appear
-  only in history. Each lever's **View History** keeps completed measurements
-  in `DATA_DIR/demo-history.json`; replay does not add a measurement.
+  winner. Each lever's **View History** keeps measurements in
+  `DATA_DIR/demo-history.json`. On the Live app, it shows only measured Live runs.
+  Saved-only recordings are not history entries or lever headlines; explicit
+  playback still works and is labelled Replay. Older measured four-attempt runs
+  can still appear in history with their policy noted.
 - Progress shows inputs compared, not lane receipts. A five-request run ends at
   **5/5 requests compared** once both lanes report for every request. Replay
   uses the size of the saved run. **Inspect** includes the duration and usage
-  for each call; the Scoreboard omits Batch and Accepted but flags a drop in
-  passes. Full counts remain in the experiment details and Demo history.
+  for each call. The Scoreboard shows unit cost, unit-cost change and average
+  latency, and flags a drop in passes. Batch spend and pass counts remain in
+  the experiment.
 - Latency is measured, not a savings target. Single-lever results average the
   recorded call chain; the combined result averages per-input lane processing,
-  not elapsed batch time. Prefix hits still generate, routing adds classification,
+  not elapsed batch time. Both views use the same numbers for a given run.
+  Support answers ask for the required facts, citations and next steps without
+  repeating the question or conclusion. Prefix hits still generate, routing adds classification,
   response-cache misses still generate (and similarity checks add an embedding
   call), and attempt limits help repeated failures rather than early passes.
 - Open **Combined comparison** and select **Run combined comparison** (requires Decision). At the default

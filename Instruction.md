@@ -62,7 +62,7 @@ Never call a real model from CI: tests run with FOUNDRY_MODE=fake.
 4. Watch the four KPI cards update live after every result.
 5. Click any request to open an **Inspect** drawer: the exact messages sent (the cached prefix collapsed, with its token count), the answer, the raw `usage` block, and the cost calculation line by line.
 6. Press **How to implement** to show the control-versus-candidate code for the current lever and mode.
-7. Open **Scoreboard**: one row per mode with its latest spend, cost per accepted outcome, change versus control, and latency, plus the **power-user month** projection. Pass counts remain in the experiment details and Demo history.
+7. Open **Scoreboard**: one row per mode with cost per accepted outcome, unit-cost change, and average latency, plus the **power-user month** projection. Total model cost stays in the experiment; pass counts remain in the experiment details and Demo history.
 8. If Foundry or the network fails: press **Replay last run**, which plays back the last successful live run, badged **"REPLAY · recorded <date, time IST>"**.
 9. Optional: dark mode, larger text (A+), keyboard shortcuts (section 14).
 
@@ -328,7 +328,7 @@ Rules:
 2. Cite every policy you rely on in the policy_ids field and in the answer text, in square brackets, for example [BILL-1].
 3. If the customer asks for something a policy does not allow (for example skipping verification, refunding to a different account, or a feature their plan does not include), refuse that part politely and say what they can do instead.
 4. Reply in the customer's language. Always write numbers with the digits 0-9.
-5. Keep answers under 120 words; technical answers that include code may use up to 250 words.
+5. Give the decision, required facts and next steps directly. Do not restate the question or repeat the conclusion. Keep answers under 120 words; technical answers that include code may use up to 250 words.
 6. Set decision to: inform (information only), approve (every requested action is allowed), partial (some parts allowed, some not), refuse (the main request is not allowed), or escalate (a human must handle it).
 ```
 
@@ -429,7 +429,7 @@ Common to every tab: a title, a one-line subtitle, a mode switch, a count select
 
 ### 11.5 Scoreboard
 
-- A table with the latest completed run of each lever and mode: experiment and mode · cost per accepted (control, candidate) · unit-cost change · total cost (control, candidate) · total-cost change · average latency · time (IST) and source. Mark modes where fewer outcomes passed; do not repeat batch size or acceptance columns.
+- A table with the latest completed run of each lever and mode: experiment and mode · cost per accepted (control, candidate) · unit-cost change · average latency · time (IST) and source. Mark modes where fewer outcomes passed; do not repeat total model cost, total-cost change, batch size, or acceptance columns.
 - Switching to Self-Drive Mode from the Demo overview opens the Scoreboard. Its **Power-user month** card selects **Prompt caching · Policies first** when available, retaining the actual source label. Inputs: "requests per power user per month" (default 2,000, labelled "your assumption") and "seat price, USD per month" (default 25, labelled "illustrative"). Output: projected monthly AI cost for control and candidate = cost per accepted × requests, and each as a percentage of the seat price. Label the card **"Projection from one live run, not a forecast."**
 
 ---
@@ -470,7 +470,7 @@ are excluded.
 | `POST /api/cache/clear` | `X-Demo-Code` | Clears the tab 3 cache |
 | `POST /api/cache/ask` | `X-Demo-Code` | Body `{question, mode}`; returns hit or miss, key, answer, cost (not graded) |
 | `GET /api/scoreboard` | none | Latest run per lever and mode |
-| `GET /api/demo` | none | Demo benchmarks, bounded history, and combined workload/recording availability |
+| `GET /api/demo` | none | Demo benchmarks, measured-run history in Live mode, and combined workload/recording availability |
 
 ### 13.2 Event stream
 
@@ -490,6 +490,7 @@ Each item in `calls[]`: `kind (chat|router|decision|embedding|tool|validator), d
 ### 13.3 Orchestration
 
 - For request `i`: emit `request_started` for both lanes, run both lanes with `asyncio.gather`, emit each `lane_result` as soon as it finishes, then emit `kpis`. Lanes keep their own order across requests.
+- Wait for any in-flight readiness probe before launching the lanes so it does not compete with the measured model calls. That wait is included in elapsed batch time, not in either lane's average.
 - **Transport retries:** a wrapper retries 429 and 5xx up to 2 times with backoff that honours `Retry-After`. Count these as `transport_retries` in the call record; they are not the lever's retries. Set the SDK's own `max_retries=0` so counts are exact. Timeout 60 s per call.
 - A non-retryable error marks that lane result `status: error`, excludes it from totals (KPIs show "incomplete"), and the run continues.
 - On completion, save the run (all events with relative timestamps) to `REPLAY_DIR/<lever>-<mode>.json` and update the scoreboard file.
@@ -513,7 +514,8 @@ Each item in `calls[]`: `kind (chat|router|decision|embedding|tool|validator), d
 **Access code:** the first time a protected action is used, prompt for the code and keep it in `sessionStorage`.
 
 **Demo Mode:** The opening view has four collapsed lever cards. Show one at a
-time with **Expand** and **Hide**; each keeps its own history. Show measured
+time with **Expand** and **Hide**; each keeps its own history. Live history lists
+measured Live runs only. Playing a saved run still badges it Replay. Show measured
 latency even when the lever is slower, and explain the trade-off rather than
 treating lower cost as proof of faster execution. A best outcome still requires
 comparable unit-cost savings and held quality. **Power-user month · all levers**

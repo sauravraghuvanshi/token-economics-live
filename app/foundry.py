@@ -146,7 +146,8 @@ class LiveClient:
             self.credential = DefaultAzureCredential()
         self.token = get_bearer_token_provider(self.credential, settings.azure_token_scope)
         self.project_token = get_bearer_token_provider(self.credential, "https://ai.azure.com/.default")
-        self.http = httpx.AsyncClient(timeout=60, follow_redirects=False)
+        limits = httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=30)
+        self.http = httpx.AsyncClient(timeout=60, follow_redirects=False, limits=limits)
         self.openai_http = httpx.AsyncClient(timeout=60, follow_redirects=False)
         self.openai = AsyncOpenAI(
             base_url=settings.azure_openai_base_url, api_key=self.token, max_retries=0,

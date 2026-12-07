@@ -18,12 +18,15 @@ class StatusProbe:
         self.deployments: dict[str, str] = {}
         self.agents: dict[str, str] = {}
         self.detail = problem or "Checking Foundry deployments."
-        self.task: asyncio.Task | None = None
+        self.task: asyncio.Task[None] | None = None
+
+    def in_flight(self) -> asyncio.Task[None] | None:
+        return self.task if self.task is not None and not self.task.done() else None
 
     def refresh(self) -> None:
         if self.problem or self.demo.settings.source != "live" or self.demo.busy:
             return
-        if self.task and not self.task.done() or time.monotonic() - self.checked < 60:
+        if self.in_flight() or time.monotonic() - self.checked < 60:
             return
         self.task = asyncio.create_task(self.check())
 

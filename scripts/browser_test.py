@@ -1,12 +1,16 @@
 """Verify the presenter in Chromium at projector and mobile sizes."""
 
 import argparse
+import json
 import os
 import re
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from playwright.sync_api import Browser, Cookie, Locator, Page, Request, expect, sync_playwright
+from playwright.sync_api import Browser, Cookie, Locator, Page, Request, Response, expect, sync_playwright
+
+from app.guards import save_json
+from app.presenter import BENCHMARK_MODES
 
 
 def sign_in(browser: Browser, base_url: str) -> list[Cookie]:
@@ -36,9 +40,13 @@ def sign_in(browser: Browser, base_url: str) -> list[Cookie]:
         context.close()
 
 
-def open_mode(page: Page, title: str, mode: str) -> None:
+def select_experiment(page: Page, title: str, mode: str) -> None:
     page.get_by_role("navigation", name="Demo levers").get_by_role("button", name=title, exact=True).click()
     page.locator("#mode").select_option(mode)
+
+
+def open_mode(page: Page, title: str, mode: str) -> None:
+    select_experiment(page, title, mode)
     brief = page.get_by_role("region", name="Experiment setup")
     for label in ("Without the lever", "With the lever", "What to look for"):
         expect(brief.get_by_role("heading", name=re.compile(label))).to_be_visible()
@@ -69,7 +77,7 @@ def verify_progress(page: Page, count: int, inputs: str, timeout: int = 5_000) -
     expect(page.locator("#run-meter")).to_have_attribute("value", str(count))
 
 
-def start_run(page: Page, count: int, code: str | None, timeout: int = 5_000, *, inputs: str = "requests") -> None:
+def submit_run(page: Page, count: int, code: str | None) -> Response:
     page.locator("#count").select_option(str(count))
     with page.expect_response(
         lambda response: urlsplit(response.url).path == "/api/runs" and response.request.method == "POST"
@@ -78,11 +86,16 @@ def start_run(page: Page, count: int, code: str | None, timeout: int = 5_000, *,
         if code and not page.evaluate("sessionStorage.getItem('demo-access') !== null"):
             page.get_by_label("Access code", exact=True).fill(code)
             page.get_by_role("button", name="Continue", exact=True).click()
-    response = submitted.value
-    assert response.status == 202, f"POST /api/runs returned HTTP {response.status}."
     current = urlsplit(page.url)
+    response = submitted.value
     assert response.request.header_value("origin") == f"{current.scheme}://{current.netloc}"
     assert response.request.header_value("referer") == page.url
+    return response
+
+
+def start_run(page: Page, count: int, code: str | None, timeout: int = 5_000, *, inputs: str = "requests") -> None:
+    response = submit_run(page, count, code)
+    assert response.status == 202, f"POST /api/runs returned HTTP {response.status}."
     verify_progress(page, count, inputs, timeout)
     expect(page.locator("#kpis .metric-value")).to_have_count(4)
     expect(page.locator("#requests .lane-head")).to_have_count(count * 2)
@@ -243,9 +256,9 @@ def verify_scoreboard(page: Page, count: int, badge: str) -> None:
     board = page.locator("#scoreboard")
     expect(board.locator("tbody tr")).to_have_count(count)
     expect(board.locator("thead th")).to_have_text([
-        "Experiment / mode", "Cost per accepted", "Unit-cost change", "Total cost",
-        "Total-cost change", "Avg. latency", "Time / source",
+        "Experiment / mode", "Cost per accepted", "Unit-cost change", "Avg. latency", "Time / source",
     ])
+    expect(board.locator("tbody tr").first.locator("td")).to_have_count(5)
     expect(board.get_by_text(badge, exact=True).first).to_be_visible()
     if badge == "REPLAY · FAKE recording":
         expect(board.get_by_text("Fewer outcomes passed", exact=True).first).to_be_visible()
@@ -346,6 +359,8 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     evidence = page.request.get("/api/demo")
     assert evidence.ok, f"Demo evidence returned HTTP {evidence.status}."
     data = evidence.json()
+    if live:
+        assert all(row["source"] == row["results_source"] == "live" for row in data["history"])
 
     prompt = overview.locator('.demo-card[data-lever="prompt_caching"]')
     routing = overview.locator('.demo-card[data-lever="model_routing"]')
@@ -363,7 +378,7 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     if prior:
         expect(prompt.locator("tbody tr")).to_have_count(len(prior))
     else:
-        expect(prompt.get_by_text("No completed measurements or recordings yet.")).to_be_visible()
+        expect(prompt.get_by_text("No runs in this history yet.")).to_be_visible()
     verify_layout(page)
     prompt.get_by_text("View History", exact=True).click()
     routing.locator(".demo-card-head").click()
@@ -420,7 +435,7 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     history = page.locator("#experiment-history")
     history.get_by_text("View History", exact=True).click()
     if prior or not live:
-        expect(history.get_by_role("region", name="Prompt caching measurements and recordings")).to_be_visible()
+        expect(history.get_by_role("region", name="Prompt caching run history")).to_be_visible()
         expect(history.get_by_text("Policies first", exact=True).first).to_be_visible()
     history.get_by_text("View History", exact=True).click()
     page.locator("#demo-details").get_by_text("Details", exact=True).click()
@@ -554,6 +569,119 @@ def verify_live_or_offline(page: Page, config: dict, first: bool, code: str | No
     verify_scoreboard(page, 9, scoreboard_badge)
 
 
+def latency_sample(page: Page, tab: dict, lever: str, mode: str, source: str,
+                   code: str | None, view: str, number: int) -> dict:
+    page.get_by_role("button", name=view, exact=True).click()
+    select_experiment(page, tab["title"], mode)
+    count = tab["max"]
+    response = submit_run(page, count, code)
+    if response.status == 429:
+        raise SystemExit(f"{response.json()['detail']} The report can resume in the next budget window.")
+    assert response.status == 202, f"{view} {lever}: POST /api/runs returned HTTP {response.status}."
+    run_id = response.json()["run_id"]
+    expect(page.locator("#progress")).to_have_text(re.compile(r" · (complete|incomplete|stopped)$"),
+                                                   timeout=180_000 if source == "live" else 5_000)
+    snapshot = page.request.get(f"/api/runs/{run_id}")
+    assert snapshot.ok, f"Run {run_id} receipt returned HTTP {snapshot.status}."
+    run = snapshot.json()
+    assert (run["run_id"], run["source"], run["lever"], run["mode"], run["count"], run["done"]) == (
+        run_id, source, lever, mode, count, True,
+    )
+    result: dict = {"round": number, "view": view, "run_id": run_id, "lever": lever,
+                    "mode": mode, "count": count, "failures": []}
+    problems = result["failures"]
+    if not (summary := run["summary"]):
+        problems.append("Run stopped before producing a summary.")
+        return result
+    if not summary["complete"] or summary["prompt_cache_activity"] or summary["baseline_stop_requested"]:
+        problems.append("Run incomplete or not comparable.")
+    expected = [row["id"] for row in tab["requests"][:count]]
+    for lane in ("control", "candidate"):
+        rows = [row for row in run["results"] if row["lane"] == lane]
+        totals = summary[lane]
+        result[lane] = {"avg_latency_ms": totals["avg_latency_ms"], "accepted": totals["accepted"]}
+        times = [sum(call["latency_ms"] for call in row["calls"]) for row in rows]
+        if ([row["request_id"] for row in rows] != expected
+                or times != [row["totals"]["latency_ms"] for row in rows]
+                or totals["avg_latency_ms"] != (round(sum(times) / len(times)) if times else None)):
+            problems.append(f"{lane}: latency or coverage differs from its call receipts.")
+        if any(row["status"] != "ok" or row["pass"] != (row["request_id"] not in {"inv-03", "inv-06"})
+               for row in rows):
+            problems.append(f"{lane}: an input did not produce its expected outcome.")
+        if source == "live" and any(
+            not call.get("raw_usage") or call["cost_usd"] is None
+            or (call["kind"] in {"chat", "router"}
+                and (call.get("foundry_agent") not in tab["agents"][mode][lane]
+                     or not call.get("foundry_response_id") or not call.get("foundry_agent_version")))
+            for row in rows for call in row["calls"] if call["deployment"]
+        ):
+            problems.append(f"{lane}: missing real usage, price or pinned Foundry agent execution evidence.")
+    c, a = summary["control"], summary["candidate"]
+    if not summary["signal"]["quality_holds"]:
+        problems.append("Quality did not hold.")
+    if lever == "prompt_caching" and a["tokens"]["cached"] <= c["tokens"]["cached"]:
+        problems.append("The candidate did not read more cached input.")
+    elif lever == "model_routing" and set(a["route_mix"]) != {"small", "frontier"}:
+        problems.append("Guided routing did not use both model tiers.")
+    elif lever == "response_cache" and (a["cache_hits"] != 4 or c["model_calls"] - a["model_calls"] != 4):
+        problems.append("Fact-guarded caching did not skip the four expected answer calls.")
+    elif lever == "retry_killswitch" and a["calls"] >= c["calls"]:
+        problems.append("Attempt guardrails did not reduce paid calls.")
+    before, after = c["avg_latency_ms"], a["avg_latency_ms"]
+    if before is None or after is None or after >= before:
+        problems.append("Measured candidate latency was not strictly lower.")
+
+    if summary["complete"] and not summary["prompt_cache_activity"] and not summary["baseline_stop_requested"]:
+        left, right = page.evaluate("""async values => {
+            const { latency } = await import('/static/components/format.js');
+            return values.map(latency);
+        }""", [before, after])
+        try:
+            page.get_by_role("button", name="Demo Mode", exact=True).click()
+            demo = page.locator("#demo-experiment .demo-measure").filter(has_text="Average latency")
+            expect(demo.locator("dd")).to_contain_text(f"{left} → {right}")
+            expect(page.locator("#demo-experiment .pill")).to_have_text("LIVE" if source == "live" else "FAKE DATA")
+            page.get_by_role("button", name="Self-Drive Mode", exact=True).click()
+            verify_progress(page, count, "documents" if lever == "retry_killswitch" else "requests")
+            expect(page.locator("#requests .lane-head")).to_have_count(count * 2)
+            page.get_by_role("button", name="Scoreboard", exact=True).click()
+            latest = page.locator("#scoreboard tbody tr").first
+            expect(latest.locator("td").first).to_contain_text(tab["title"])
+            expect(latest.locator('td[data-label="Avg. latency"] .stat-pair span')).to_have_text([left, "→", right])
+        except AssertionError as error:
+            problems.append(f"Demo Mode or Self-Drive did not show the same run: {str(error).splitlines()[0]}")
+    return result
+
+
+def verify_latency_matrix(page: Page, config: dict, code: str | None, rounds: int, report: Path) -> None:
+    build = page.request.get("/static/build.json") if config["mode"] == "live" else None
+    if build is not None:
+        assert build.ok and build.json().get("commit"), "Could not identify the running hosted release."
+    identity = {"source": config["mode"], "site": page.url, "workload_version": config["workload_version"],
+                "commit": build.json()["commit"] if build is not None else None}
+    data = json.loads(report.read_text(encoding="utf-8")) if report.exists() else {**identity, "runs": []}
+    assert all(data[key] == value for key, value in identity.items()), "Use a new report for a different app release."
+    runs = data["runs"]
+    existing = {(r["round"], r["lever"], r["view"]) for r in runs}
+    assert len(existing) == len(runs) == len({r["run_id"] for r in runs}), "Duplicate latency samples."
+    for number in range(1, rounds + 1):
+        for lever, mode in BENCHMARK_MODES.items():
+            for view in ("Demo Mode", "Self-Drive Mode"):
+                if (number, lever, view) in existing:
+                    continue
+                row = latency_sample(page, config["tabs"][lever], lever, mode, config["mode"], code, view, number)
+                runs.append(row)
+                save_json(report, data)
+                c, a = (row.get(lane, {}).get("avg_latency_ms") for lane in ("control", "candidate"))
+                print(f"{number} | {view} | {lever}/{mode} | {c} -> {a} ms"
+                      f" | {len(row['failures'])} issue(s)", flush=True)
+                for problem in row["failures"]:
+                    print(f"  {problem}", flush=True)
+    print(f"{config['mode']}: {len(runs)} comparisons saved to {report}.", flush=True)
+    if any(row["failures"] for row in runs):
+        raise SystemExit("Not every sample met the latency and quality checks. See the report for all results.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
@@ -561,7 +689,17 @@ def main() -> None:
     parser.add_argument("--source", choices=("fake", "live", "replay-only"), default="fake")
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--sign-in", action="store_true", help="Sign in interactively to App Service with Microsoft Entra.")
+    parser.add_argument("--latency-rounds", type=int, help="Compare all four recommended levers in both browser views.")
+    parser.add_argument("--latency-report", type=Path, help="Save individual samples; resume from this file if it exists.")
     args = parser.parse_args()
+    code = os.getenv("DEMO_ACCESS_CODE")
+    if args.latency_rounds is not None:
+        if args.latency_rounds < 1 or args.latency_report is None or args.source == "replay-only":
+            parser.error("Latency verification requires positive rounds, --latency-report, and fake or live mode.")
+        if args.source == "live" and (not args.sign_in or not code):
+            parser.error("Live latency verification requires --sign-in and DEMO_ACCESS_CODE in the local environment.")
+    elif args.latency_report is not None:
+        parser.error("--latency-report requires --latency-rounds.")
     base = urlsplit(args.base_url)
     if args.source == "live":
         if base.scheme != "https" or not base.hostname or not base.hostname.endswith(".azurewebsites.net"):
@@ -575,7 +713,8 @@ def main() -> None:
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel=args.channel, headless=not args.sign_in)
         cookies = sign_in(browser, args.base_url) if args.sign_in else []
-        for width, height in ((1920, 1080), (1366, 768), (390, 844)):
+        viewports = ((1366, 768),) if args.latency_rounds else ((1920, 1080), (1366, 768), (390, 844))
+        for width, height in viewports:
             context = browser.new_context(viewport={"width": width, "height": height}, base_url=args.base_url)
             if cookies:
                 context.add_cookies(cookies)
@@ -595,6 +734,13 @@ def main() -> None:
             page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
             page.goto("/")
             verify_demo_landing(page)
+            config = page.request.get("/api/config").json()
+            assert config["mode"] == args.source
+            if args.latency_rounds:
+                verify_latency_matrix(page, config, code, args.latency_rounds, args.latency_report)
+                assert not errors, errors
+                context.close()
+                continue
             page.get_by_role("button", name="Self-Drive Mode", exact=True).click()
             verify_scoreboard_landing(page)
             assert page.evaluate("""async () => {
@@ -602,9 +748,6 @@ def main() -> None:
                 .map(font => document.fonts.load(font)));
               return faces.every(group => group.length && group.every(face => face.status === "loaded"));
             }"""), "Both self-hosted fonts must load."
-            config = page.request.get("/api/config").json()
-            assert config["mode"] == args.source
-            code = os.getenv("DEMO_ACCESS_CODE")
             mode_count = sum(len(tab["modes"]) for tab in config["tabs"].values())
             assert mode_count == 9, "Configure the full set of nine modes before verification."
             if args.source != "fake":

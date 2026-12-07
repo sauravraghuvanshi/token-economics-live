@@ -465,8 +465,7 @@ export function scoreboard(root, runs, tabs, prefs) {
   group.setAttribute("aria-label", "Latest run metrics by mode");
   group.tabIndex = 0;
   const table = el("table"), head = el("thead"), tr = el("tr");
-  const labels = ["Experiment / mode", "Cost per accepted", "Unit-cost change",
-    "Total cost", "Total-cost change", "Avg. latency", "Time / source"];
+  const labels = ["Experiment / mode", "Cost per accepted", "Unit-cost change", "Avg. latency", "Time / source"];
   for (const label of labels) {
     const th = el("th", label);
     th.scope = "col";
@@ -487,16 +486,13 @@ export function scoreboard(root, runs, tabs, prefs) {
     const date = el("div", ist(timestamp, true));
     date.title = ist(timestamp);
     time.append(date, pill(r.source, scoreSource(r)));
-    const money = lane => complete ? usd(lane.cost_usd) : "—";
     const duration = el("div");
     duration.append(pairCell(latency(c.avg_latency_ms), latency(a.avg_latency_ms)));
     if (c.avg_latency_ms > 0 && a.avg_latency_ms > c.avg_latency_ms) {
       duration.append(el("small", `${latencyComparison(c, a)} with the lever`, "warn"));
     }
     const values = [name, pairCell(unitCost(c, !complete), unitCost(a, !complete)),
-      complete ? comparison(r.summary.cpa_change_pct) : "Incomplete",
-      pairCell(money(c), money(a)), complete ? comparison(r.summary.savings_pct, true) : "—",
-      duration, time];
+      complete ? comparison(r.summary.cpa_change_pct) : "Incomplete", duration, time];
     for (const [i, value] of values.entries()) {
       const td = el("td", null, i === 1 || i === 2 ? "score-unit" : i === labels.length - 1 ? "score-source" : "");
       td.dataset.label = labels[i];

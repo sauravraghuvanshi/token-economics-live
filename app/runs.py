@@ -124,11 +124,11 @@ class Demo:
                     requests["model_routing"][2], *self.data.invoices]
         return self.data.invoices if lever == "retry_killswitch" else self.data.requests[lever]
 
-    def start(self, lever: str, mode: str, count: int) -> Run:
+    def start(self, lever: str, mode: str, count: int, *, after_probe: asyncio.Task[None] | None = None) -> Run:
         run = Run(lever, mode, count, self.settings.source)
         self.track(run)
         self.active_run_id = run.id
-        self.active = asyncio.create_task(self.run(run))
+        self.active = asyncio.create_task(self.run(run, after_probe=after_probe))
         return run
 
     def start_replay(self, recording: dict[str, Any], speed: int = 1) -> Run:
@@ -266,7 +266,7 @@ class Demo:
             detail["wrong_hit"] = bool(reasons)
         return detail, parsed.answer if parsed else text, reasons
 
-    async def run(self, run: Run) -> None:
+    async def run(self, run: Run, *, after_probe: asyncio.Task[None] | None = None) -> None:
         try:
             combined_cache = (ResponseCache(self.settings, self.data.policies, self.data.patterns)
                               if run.lever == COMBINED_LEVER else None)
@@ -276,6 +276,8 @@ class Demo:
                                      "workload_version": WORKLOAD_VERSION,
                                      "started_at": run.started_at, "source": run.source,
                                      "prices_verified": self.prices_verified})
+            if after_probe is not None:
+                await asyncio.shield(after_probe)
             for index, row in enumerate(self.workload(run.lever)[:run.count]):
                 for lane in ("control", "candidate"):
                     run.emit("request_started", {"idx": index + 1, "request_id": row.id, "lane": lane,

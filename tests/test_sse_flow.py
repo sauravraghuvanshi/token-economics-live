@@ -4,6 +4,7 @@ from dataclasses import replace
 from decimal import Decimal
 from threading import Event
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -300,6 +301,44 @@ def test_public_readiness_uses_only_the_cached_live_verdict(tmp_path, monkeypatc
         probe.demo.missing.add("missing-fixture-meter")
         assert client.get("/readyz").json() == {"detail": "Live deployment is not ready."}
         assert probes == [probe]
+
+
+async def test_live_comparisons_do_not_overlap_readiness_inference(tmp_path):
+    settings = Settings(foundry_mode="live", data_dir=tmp_path, demo_access_code="fixture-code",
+                        foundry_endpoint="https://fixture.services.ai.azure.com",
+                        foundry_project_endpoint="https://fixture.services.ai.azure.com/api/projects/demo",
+                        azure_openai_base_url="https://fixture.openai.azure.com/openai/v1/")
+    checking = asyncio.Event()
+    release = asyncio.Event()
+
+    class HeldProbe(FakeClient):
+        async def invoke(self, kind, deployment, body, ctx):
+            if ctx.lever == "status":
+                checking.set()
+                await release.wait()
+            else:
+                assert app.state.probe.in_flight() is None, "A measured call overlapped readiness inference."
+            return await super().invoke(kind, deployment, body, ctx)
+
+    app = create_app(settings, client=HeldProbe(settings))
+    headers = {"X-Demo-Code": "fixture-code"}
+    body = {"lever": "prompt_caching", "mode": "default", "count": 5}
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver", headers=headers
+    ) as api:
+        await asyncio.wait_for(checking.wait(), timeout=5)
+        response = await api.post("/api/runs", json=body)
+        assert response.status_code == 202
+        run_id = response.json()["run_id"]
+        assert (await api.post("/api/runs", json=body)).status_code == 409
+        snapshot = (await api.get(f"/api/runs/{run_id}")).json()
+        assert not snapshot["done"] and not snapshot["results"]
+
+        release.set()
+        events = decode((await api.get(f"/api/runs/{run_id}/events")).text)
+        name, completed = events[-1]
+        assert name == "run_completed" and completed["summary"]["complete"]
+        assert completed["summary"]["candidate"]["accepted"] == 5
 
 
 def test_stop_blocks_future_baseline_retries_without_replacing_evidence(tmp_path):
