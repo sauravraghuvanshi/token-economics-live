@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections import Counter
 from decimal import Decimal
 from statistics import median
 from typing import Any
@@ -18,6 +19,7 @@ BENCHMARK_MODES = {
     "response_cache": "fact_guarded",
     "retry_killswitch": "guardrails",
 }
+HISTORY_LIMIT_PER_LEVER = 5
 
 
 def benchmark_key(cfg: Settings, prices: PriceBook) -> str:
@@ -30,6 +32,12 @@ def benchmark_key(cfg: Settings, prices: PriceBook) -> str:
         "tight_cap": str(cfg.tight_kill_switch_usd), "similarity_min": cfg.naive_similarity_threshold,
     }
     return hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
+
+
+def lever_benchmark_key(cfg: Settings, signature: str, lever: str) -> str:
+    if lever == "prompt_caching" and cfg.prompt_cache_reasoning_effort == "low":
+        return f"{signature}:reasoning-low"
+    return signature
 
 
 def first_input_reads(results: list[dict[str, Any]]) -> list[bool]:
@@ -112,7 +120,8 @@ def evidence(recordings: Recordings, tabs: dict[str, dict[str, Any]], signature:
     live = cfg.source == "live"
     if live:
         history = [r for r in history if r["source"] == r["results_source"] == "live"]
-    current = [r for r in history if r["benchmark"] == signature and r["source"] == own_source]
+    current = [r for r in history if r["benchmark"] == lever_benchmark_key(cfg, signature, r["lever"])
+               and r["source"] == own_source]
     modes = {} if live else {key: tuple(tab["modes"]) for key, tab in tabs.items()}
     modes[COMBINED_LEVER] = (COMBINED_MODE,)
     archived = [saved_result(recording) for lever, options in modes.items() for mode in options
@@ -133,5 +142,13 @@ def evidence(recordings: Recordings, tabs: dict[str, dict[str, Any]], signature:
     latest = next((r for r in [*current, *archived] if r["lever"] == COMBINED_LEVER
                    and r["count"] == combined_count and not r["earlier_policy"]), None)
     recorded = any(r["lever"] == COMBINED_LEVER and r["count"] == combined_count for r in archived)
-    return {"benchmarks": benchmarks, "history": history, "combined_result": latest,
+    hidden = {str(run_id) for run_id in cfg.demo_hidden_history_run_ids}
+    counts: Counter[str] = Counter()
+    visible = []
+    for row in history:
+        lever = row["lever"]
+        if row["run_id"] not in hidden and counts[lever] < HISTORY_LIMIT_PER_LEVER:
+            visible.append(row)
+            counts[lever] += 1
+    return {"benchmarks": benchmarks, "history": visible, "combined_result": latest,
             "combined_recording_available": recorded}

@@ -19,7 +19,7 @@ from .levers.model_routing import route
 from .levers.prompt_caching import answer
 from .levers.response_cache import ResponseCache
 from .levers.retry_killswitch import document
-from .presenter import benchmark_key, first_input_reads
+from .presenter import benchmark_key, first_input_reads, lever_benchmark_key
 from .pricing import PriceBook, usd
 from .recordings import Recordings
 from .settings import Settings
@@ -185,7 +185,8 @@ class Demo:
             self.recordings.add_demo_run({
                 "run_id": run.id, "lever": run.lever, "mode": run.mode, "count": run.count,
                 "source": run.source, "results_source": run.source, "started_at": run.started_at,
-                "summary": summary, "workload_version": WORKLOAD_VERSION, "benchmark": self.benchmark,
+                "summary": summary, "workload_version": WORKLOAD_VERSION,
+                "benchmark": lever_benchmark_key(self.settings, self.benchmark, run.lever),
                 "prices_verified": self.prices_verified, "earlier_policy": False,
                 "first_input_reads": first_input_reads(run.results),
             })
@@ -219,7 +220,7 @@ class Demo:
         passed = not [reason for reason in reasons if not reason.startswith("price missing: ")]
         latency_ms = (round((time.monotonic() - started) * 1000)
                       if combined_cache is not None and calls.live else sum(c["latency_ms"] for c in calls.calls))
-        calls.report(passed)
+        calls.report(passed, run_id=run.id)
         return {
             "run_id": run.id, "idx": index + 1, "request_id": row.id, "lane": lane, "status": status,
             "calls": calls.calls, "totals": {"cost_usd": usd(calls.cost) if status == "ok" else None,

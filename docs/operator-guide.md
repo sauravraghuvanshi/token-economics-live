@@ -199,6 +199,14 @@ deployment or a role change. A code-authenticated refresh is limited to
 once per minute. A comparison waits for an in-flight probe to finish before
 the first input so probe calls do not compete with either lane.
 
+Set `PROMPT_CACHE_REASONING_EFFORT=low` in App Service only for a frontier
+deployment that supports it. The frontier readiness probe then checks the
+version-pinned Responses request and the returned effort. Prompt caching uses
+the same effort in both lanes and excludes earlier default-effort runs from
+its headline, not from history. Check the returned effort, cache reads and
+acceptance in paid receipts before claiming a speedup. Restore `default` if
+the probe fails or acceptance drops. Other levers keep their existing settings.
+
 ## GitHub Actions releases
 
 [The workflow](../.github/workflows/ci-deploy.yml) runs offline on pushes and pull
@@ -381,16 +389,22 @@ detail for the same experiment and restores its Scoreboard.
   its latest five matched runs, and the card shows the real run nearest that
   median. Ties and non-qualifying comparisons show a current measurement, not a
   winner. Each lever's **View History** keeps measurements in
-  `DATA_DIR/demo-history.json`. On the Live app, it shows only measured Live runs.
+  `DATA_DIR/demo-history.json` but shows only the five latest visible runs per
+  lever. On the Live app, only measured Live runs count toward those five.
+  To omit a specific row from both views, add its exact UUID to the
+  `DEMO_HIDDEN_HISTORY_RUN_IDS` App Service setting (a JSON array of strings).
+  This only changes View History. It does not alter saved runs, benchmarks,
+  the Scoreboard, or the spend ledger. Remove the UUID to restore visibility.
   Saved-only recordings are not history entries or lever headlines; explicit
   playback still works and is labelled Replay. Older measured four-attempt runs
   can still appear in history with their policy noted.
 - Progress shows inputs compared, not lane receipts. A five-request run ends at
   **5/5 requests compared** once both lanes report for every request. Replay
   uses the size of the saved run. **Inspect** includes the duration and usage
-  for each call. The Scoreboard shows unit cost, unit-cost change and average
-  latency, and flags a drop in passes. Batch spend and pass counts remain in
-  the experiment.
+  for each call. The run ledger shows unit cost, pass counts, average latency
+  and the lever-specific metric. The Scoreboard shows unit cost, unit-cost
+  change and average latency, and flags a drop in passes. Model charges
+  remain in the receipts and spend ledger.
 - Latency is measured, not a savings target. Single-lever results average the
   recorded call chain; the combined result averages per-input lane processing,
   not elapsed batch time. Both views use the same numbers for a given run.

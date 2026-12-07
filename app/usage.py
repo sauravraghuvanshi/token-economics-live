@@ -39,7 +39,7 @@ class Usage:
                 completion=token_count(raw.get("output_tokens", raw.get("completion_tokens")),
                                        "output_tokens", optional=True),
             )
-        # Prompt Agents use the Responses API; health probes still use Chat Completions.
+        # Prompt Agents use Responses; direct chat probes still use Chat Completions.
         responses = kind in {"chat", "router"} and "input_tokens" in raw
         prompt_field = "input_tokens" if responses else "prompt_tokens"
         completion_field = "output_tokens" if responses else "completion_tokens"

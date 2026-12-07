@@ -45,6 +45,7 @@ class Reply:
     response_id: str | None = None
     sent: dict[str, Any] | None = None
     routing_mode: str | None = None
+    reasoning_effort: str | None = None
 
 
 class ModelClient(Protocol):
@@ -130,8 +131,11 @@ def agent_reply(data: dict[str, Any], spec: AgentSpec, version: str,
     selection = data.get("model_selection_details")
     router = selection.get("model_router_details") if isinstance(selection, dict) else None
     mode = router.get("mode") if isinstance(router, dict) else None
+    reasoning = data.get("reasoning")
+    effort = reasoning.get("effort") if isinstance(reasoning, dict) else None
     return Reply(model, text, usage, request_id, agent=spec.name, agent_version=version,
-                 response_id=response_id, sent=sent, routing_mode=mode.lower() if isinstance(mode, str) else None)
+                 response_id=response_id, sent=sent, routing_mode=mode.lower() if isinstance(mode, str) else None,
+                 reasoning_effort=effort if isinstance(effort, str) else None)
 
 
 class LiveClient:
@@ -202,6 +206,8 @@ class LiveClient:
                 matching = [self.agents[key] for key in keys if self.agents[key].deployment == deployment]
                 if len(matching) != 1 or matching[0].schema != body.get("response_format"):
                     raise ModelError("There is no matching Foundry agent for this lane and model.")
+                if ctx.lever == "prompt_caching" and self.settings.prompt_cache_reasoning_effort == "low":
+                    body = {**body, "extra_body": {**body.get("extra_body", {}), "reasoning": {"effort": "low"}}}
                 return await self.invoke_agent(matching[0], body)
             # Health probes and the optional reviewer are not benchmark generation lanes.
             completion = await self.openai.chat.completions.create(model=deployment, **body)

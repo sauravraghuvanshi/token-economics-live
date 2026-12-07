@@ -99,6 +99,9 @@ def start_run(page: Page, count: int, code: str | None, timeout: int = 5_000, *,
     assert response.status == 202, f"POST /api/runs returned HTTP {response.status}."
     verify_progress(page, count, inputs, timeout)
     expect(page.locator("#kpis .metric-value")).to_have_count(4)
+    expect(page.locator("#kpis").get_by_text("Cost per accepted outcome", exact=True)).to_be_visible()
+    expect(page.locator("#kpis").get_by_text("Total model cost", exact=True)).to_have_count(0)
+    expect(page.locator("#kpis").get_by_text("Average latency", exact=True)).to_be_visible()
     expect(page.locator("#requests .lane-head")).to_have_count(count * 2)
 
 
@@ -364,6 +367,9 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     evidence = page.request.get("/api/demo")
     assert evidence.ok, f"Demo evidence returned HTTP {evidence.status}."
     data = evidence.json()
+    for lever in {*config["tabs"], data["combined"]["lever"]}:
+        history = [row["started_at"] for row in data["history"] if row["lever"] == lever]
+        assert len(history) <= 5 and history == sorted(history, reverse=True)
     if live:
         assert all(row["source"] == row["results_source"] == "live" for row in data["history"])
 
@@ -662,6 +668,8 @@ def latency_sample(page: Page, tab: dict, lever: str, mode: str, source: str,
             page.get_by_role("button", name="Self-Drive Mode", exact=True).click()
             verify_progress(page, count, "documents" if lever == "retry_killswitch" else "requests")
             expect(page.locator("#requests .lane-head")).to_have_count(count * 2)
+            ledger = page.locator("#kpis .metric").filter(has_text="Average latency")
+            expect(ledger.locator(".metric-value span")).to_have_text([left, "→", right])
             page.get_by_role("button", name="Scoreboard", exact=True).click()
             latest = page.locator("#scoreboard tbody tr").first
             expect(latest.locator("td").first).to_contain_text(tab["title"])

@@ -6,7 +6,9 @@ from typing import Any
 
 from .agents import AgentSpec
 from .foundry import CallContext, LiveClient, ModelError
+from .grading import parse_answer
 from .guards import SpendLimit
+from .prompts import ANSWER_SCHEMA
 from .runs import Demo
 
 
@@ -38,15 +40,23 @@ class StatusProbe:
             calls = self.demo.session(ctx)
             kind = role if role in {"decision", "embedding", "router"} else "chat"
             body: dict[str, Any]
+            agent_context = None
             if kind == "decision":
                 body = {"state": "OK", "questions": {"ready": {"type": "noul",
                                                                "instructions": "Does the state say OK?"}}}
             elif kind == "embedding":
                 body = {"input": ["ok"]}
+            elif role == "frontier" and self.demo.settings.prompt_cache_reasoning_effort == "low":
+                # Verify the override on the pinned Responses path, not on Chat Completions.
+                agent_context = CallContext("prompt_caching", "default", "control", ctx.request_id)
+                body = {"messages": [{"role": "user", "content": 'Return "OK", no policy IDs and decision "inform".'}],
+                        "response_format": ANSWER_SCHEMA}
             else:
                 body = {"messages": [{"role": "user", "content": "Reply OK."}], "max_completion_tokens": 16}
             try:
-                await calls.invoke(kind, name, body)
+                reply = await calls.invoke(kind, name, body, context=agent_context)
+                if agent_context is not None and parse_answer(reply.result) is None:
+                    raise ModelError("The Prompt caching agent did not complete its readiness response.")
                 self.demo.missing.update(m for c in calls.calls for m in c.get("missing_prices", []))
                 calls.report(None)
                 return (name, "ok", "")

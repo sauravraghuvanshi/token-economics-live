@@ -62,7 +62,7 @@ Never call a real model from CI: tests run with FOUNDRY_MODE=fake.
 4. Watch the four KPI cards update live after every result.
 5. Click any request to open an **Inspect** drawer: the exact messages sent (the cached prefix collapsed, with its token count), the answer, the raw `usage` block, and the cost calculation line by line.
 6. Press **How to implement** to show the control-versus-candidate code for the current lever and mode.
-7. Open **Scoreboard**: one row per mode with cost per accepted outcome, unit-cost change, and average latency, plus the **power-user month** projection. Total model cost stays in the experiment; pass counts remain in the experiment details and Demo history.
+7. Open **Scoreboard**: one row per mode with cost per accepted outcome, unit-cost change, and average latency, plus the **power-user month** projection. The lever's run ledger shows unit cost, pass counts, average latency and the lever-specific metric; model cost remains in the receipts.
 8. If Foundry or the network fails: press **Replay last run**, which plays back the last successful live run, badged **"REPLAY · recorded <date, time IST>"**.
 9. Optional: dark mode, larger text (A+), keyboard shortcuts (section 14).
 
@@ -232,12 +232,14 @@ token-economics-live/
 | `EMBEDDING_DEPLOYMENT` | Yes | `text-embedding-3-small` | Section 5.2 |
 | `PROMPT_CACHE_MODE` | No | `explicit` | `explicit` = breakpoint + `prompt_cache_options` (GPT-5.6 family or later); `auto` = order + `prompt_cache_key` only, for earlier models, which return 400 for the explicit fields |
 | `PROMPT_CACHE_KEY` | No | `clouddesk:policies:v1` | Reused for every request that shares the policy prefix |
+| `PROMPT_CACHE_REASONING_EFFORT` | No | `default` | `low` sets matching reasoning effort in both Prompt caching lanes on a supported frontier model |
 | `DEFAULT_REQUEST_COUNT` / `MIN_REQUEST_COUNT` / `MAX_REQUEST_COUNT` | No | `5` / `5` / `10` | Count selector for tabs 1–3 |
 | `DECISION_CONFIDENCE_MIN` | No | `0.70` | Below this, the decision router escalates to the frontier tier |
 | `NAIVE_SIMILARITY_THRESHOLD` | No | `0.80` | Tab 3 trap mode; calibrate in the dry run (section 19) |
 | `SAFETY_CEILING` / `DOC_TOKEN_BUDGET` | No | `6` / `8000` | Tab 4; the candidate hard limit is three total attempts |
 | `TIGHT_KILL_SWITCH_USD` | No | empty | Tab 4 "Tight kill switch" budget per document; set in the dry run; mode hidden while empty |
 | `DEMO_ACCESS_CODE` | Yes in Azure | (secret you choose) | Required header `X-Demo-Code` on every endpoint that spends money |
+| `DEMO_HIDDEN_HISTORY_RUN_IDS` | No | `[]` | JSON array of exact run IDs to omit from View History without deleting receipts |
 | `MAX_SPEND_PER_HOUR_USD` | No | `2.00` | Spend guard across all runs (safety default; adjust) |
 | `FOUNDRY_MODE` | No | `live` | `live` or `fake`. `fake` never calls Azure and is badged FAKE |
 | `DATA_DIR` / `REPLAY_DIR` | No | `/home/data` / `/home/data/replays` | Persistent files |
@@ -386,8 +388,9 @@ Common to every tab: a title, a one-line subtitle, a mode switch, a count select
 - **Subtitle:** "Same content, same tokens. Only the order changes."
 - **Control:** frontier model, *customer first* layout, no caching fields.
 - **Candidate:** frontier model, *policies first* layout, cache key, explicit breakpoint and 30-minute TTL when `PROMPT_CACHE_MODE=explicit`.
+- **Both lanes:** `PROMPT_CACHE_REASONING_EFFORT=low` requests low reasoning through the pinned Responses agents on a supported frontier deployment. Keep the same policies, schema and grader. A cache hit saves input work, but does not guarantee a faster response.
 - **Prompt layout bar** (above the list, for each lane): segments `System`, `Policies (~N tok) · CACHED PREFIX`, `Customer (~M tok)` sized by `tiktoken` estimates and labelled "estimated"; control shows the customer segment first.
-- **KPIs:** Total cost (control → candidate) · Savings (% lower) · Cached input share (control → candidate) · Accepted (control x/N, candidate y/N).
+- **KPIs:** Cost per accepted outcome · Accepted outcomes · Average latency · Cached input share.
 - **Row:** a stacked bar per lane with uncached input (blue), cache write (purple), cached read (green) and output (orange), scaled to the largest lane total in the run; text such as `3,074 written · $0.00994` or `3,074 cached · $0.00287`; pass or miss.
 - **Explain in a tooltip:** request 1 usually writes the cache; from request 2 the policies are read from it. On GPT-5.6-family-or-later models, a badly ordered prompt can pay to write the cache on every call and never read it (implicit mode places a breakpoint on the latest message).
 - **Caveat to show in Inspect:** if more than about 15 requests per minute share one prefix and key, some can miss the cache.

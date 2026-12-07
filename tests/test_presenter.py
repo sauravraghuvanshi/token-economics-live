@@ -1,5 +1,8 @@
+import json
+from uuid import uuid4
+
 from app.dataset import COMBINED_LEVER, COMBINED_MODE, DIRECT_ROUTING_MODE, WORKLOAD_VERSION
-from app.presenter import evidence, lever_benchmark, representative
+from app.presenter import evidence, lever_benchmark, lever_benchmark_key, representative
 from app.recordings import Recordings
 from app.runs import TABS
 from app.settings import Settings
@@ -121,3 +124,55 @@ def test_live_history_does_not_promote_playback_or_synthetic_rows(tmp_path):
     assert {row["mode"] for row in recorded if row["lever"] == "response_cache"} >= {"naive"}
     assert any(row["mode"] == "tight" for row in recorded)
     assert all(row["source"] == "replay" and row["results_source"] == "live" for row in recorded)
+
+
+def test_history_excludes_only_the_configured_id_without_editing_evidence(tmp_path, monkeypatch):
+    excluded_id, neighbor_id = str(uuid4()), str(uuid4())
+    store = Recordings(Settings(foundry_mode="live", data_dir=tmp_path))
+    base = {"started_at": "2026-12-07T10:00:00Z", "benchmark": "current"}
+    neighbor = {**measurement(1), **base, "run_id": neighbor_id}
+    excluded = {**measurement(2), **base, "run_id": excluded_id}
+    store.add_demo_run(neighbor)
+    store.add_demo_run(excluded)
+    before = evidence(store, TABS, "current", 16)
+
+    monkeypatch.setenv("DEMO_HIDDEN_HISTORY_RUN_IDS", json.dumps([excluded_id]))
+    filtered = Recordings(Settings(foundry_mode="live", data_dir=tmp_path))
+    assert evidence(filtered, TABS, "current", 16) == {**before, "history": [neighbor]}
+    assert filtered.demo_history() == [excluded, neighbor]
+
+
+def test_history_shows_five_newest_visible_rows_per_lever_without_capping_headlines(tmp_path, monkeypatch):
+    rows = []
+    for lever, modes in (("prompt_caching", ("default",)), ("model_routing", (DIRECT_ROUTING_MODE, "foundry_router"))):
+        rows.extend({**measurement(n), "run_id": str(uuid4()), "lever": lever, "mode": modes[n % len(modes)],
+                     "started_at": f"2026-12-07T10:0{n}:00Z", "count": 5 if n else 10, "benchmark": "current"}
+                    for n in range(7))
+    monkeypatch.setenv("DEMO_HIDDEN_HISTORY_RUN_IDS", json.dumps([rows[6]["run_id"]]))
+    store = Recordings(Settings(foundry_mode="live", data_dir=tmp_path))
+    for row in reversed(rows):
+        store.add_demo_run(row)
+
+    result = evidence(store, TABS, "current", 16)
+    for lever, expected in (("prompt_caching", rows[1:6]), ("model_routing", rows[9:14])):
+        assert [r for r in result["history"] if r["lever"] == lever] == list(reversed(expected))
+    assert [r["result"] for r in result["benchmarks"][:2]] == [rows[0], rows[7]]
+    assert store.demo_history() == rows
+
+
+def test_low_reasoning_restarts_only_the_prompt_caching_benchmark(tmp_path):
+    cfg = Settings(foundry_mode="live", data_dir=tmp_path, prompt_cache_reasoning_effort="low")
+    store = Recordings(cfg)
+    base = {"started_at": "2026-12-07T10:00:00Z", "benchmark": "current"}
+    old_cache = {**measurement(1), **base}
+    new_cache = {**measurement(2), **base, "started_at": "2026-12-07T10:01:00Z",
+                 "benchmark": lever_benchmark_key(cfg, "current", "prompt_caching")}
+    routing = {**measurement(3), **base, "lever": "model_routing", "mode": DIRECT_ROUTING_MODE}
+    for row in (old_cache, new_cache, routing):
+        store.add_demo_run(row)
+
+    updated = evidence(store, TABS, "current", 16)
+    assert updated["history"] == [new_cache, routing, old_cache]
+    prompt, route, *_ = updated["benchmarks"]
+    assert (prompt["result"], prompt["samples"]) == (new_cache, 1)
+    assert (route["result"], route["samples"]) == (routing, 1)

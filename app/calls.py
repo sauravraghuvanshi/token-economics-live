@@ -50,6 +50,8 @@ class CallSession:
                        foundry_response_id=reply.response_id, sent=reply.sent)
         if reply.routing_mode is not None:
             row["routing_mode"] = reply.routing_mode
+        if reply.reasoning_effort is not None:
+            row["reasoning_effort"] = reply.reasoning_effort
         try:
             usage = Usage.normalise(kind, reply.usage)
         except ValueError as exc:
@@ -65,6 +67,11 @@ class CallSession:
         self.metric_spans.append((self.calls[-1], start, end))
         if self.spend is not None:
             self.spend.record(bill.cost)
+        reasoning = reply.sent.get("reasoning") if reply.sent else None
+        if isinstance(reasoning, dict) and (effort := reasoning.get("effort")) and reply.reasoning_effort != effort:
+            message = "Foundry did not confirm the requested reasoning effort."
+            self.calls[-1]["error"] = message
+            raise ModelError(message)
         return reply
 
     def role(self, kind: str, output: Any) -> None:
@@ -91,14 +98,14 @@ class CallSession:
     def live(self) -> bool:
         return self.spend is not None
 
-    def report(self, passed: bool | None) -> None:
+    def report(self, passed: bool | None, *, run_id: str | None = None) -> None:
         if not self.live:
             return
         ctx = self.context
         for row, start, end in self.metric_spans:
             u = row["usage"] or {}
             model_span({
-                "lever": ctx.lever, "mode": ctx.mode, "lane": ctx.lane, "request_id": ctx.request_id,
+                "lever": ctx.lever, "mode": ctx.mode, "lane": ctx.lane, "run_id": run_id, "request_id": ctx.request_id,
                 "deployment": row["deployment"], "response_model": row.get("response_model"),
                 "foundry_agent": row.get("foundry_agent"),
                 "foundry_agent_version": row.get("foundry_agent_version"),
@@ -106,7 +113,8 @@ class CallSession:
                 "routing_mode": row.get("routing_mode"),
                 "prompt_tokens": u.get("prompt"), "cached_tokens": u.get("cached"),
                 "cache_write_tokens": u.get("cache_write"), "completion_tokens": u.get("completion"),
-                "reasoning_tokens": u.get("reasoning"), "cost_usd": row["cost_usd"], "pass": passed,
+                "reasoning_tokens": u.get("reasoning"), "reasoning_effort": row.get("reasoning_effort"),
+                "cost_usd": row["cost_usd"], "pass": passed,
                 "latency_ms": row["latency_ms"], "transport_retries": row["transport_retries"],
                 "kind": row["kind"], "error": bool(row.get("error")),
             }, start, end)

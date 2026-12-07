@@ -40,7 +40,7 @@ export function metrics(lever, data, count) {
   const quality = !c.done || c.done !== a.done || data.baseline_stop_requested || data.prompt_cache_activity
     ? null : a.accepted - c.accepted;
   const priced = data?.complete !== false;
-  const money = (lane, render) => priced && lane.done ? render(lane) : "—";
+  const matchedLatency = c.done === a.done && c.avg_latency_ms > 0 && a.avg_latency_ms != null;
   const signal = value => value > 0 ? "pass" : value < 0 ? "miss" : "";
   const metric = (label, left, right, note, tone) => ({ label, left, right, note, tone });
   const routes = modelMix(a);
@@ -54,10 +54,9 @@ export function metrics(lever, data, count) {
       quality == null ? "Passed the same checks"
         : quality === 0 ? "Same number passed" : `${Math.abs(quality)} ${quality > 0 ? "more" : "fewer"} passed with the lever`,
       quality == null ? "" : signal(quality)),
-    metric("Total model cost", money(c, lane => usd(lane.cost_usd)), money(a, lane => usd(lane.cost_usd)),
-      !priced ? "Incomplete costs" : data?.savings_pct != null
-        ? `${comparison(data.savings_pct, true)} with the lever` : "USD · configured rates",
-      data?.savings_pct == null ? "" : signal(data.savings_pct)),
+    metric("Average latency", latency(c.avg_latency_ms), latency(a.avg_latency_ms),
+      matchedLatency ? `${latencyComparison(c, a)} with the lever` : "All recorded calls per input",
+      matchedLatency ? signal(c.avg_latency_ms - a.avg_latency_ms) : ""),
     {
       prompt_caching: metric("Cached input share", pct(c.cached_share_pct), pct(a.cached_share_pct), "Cache reads ÷ input tokens"),
       model_routing: metric("Answer models with the lever", routes.length ? modelCount(routes) : "—", null,

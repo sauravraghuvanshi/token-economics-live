@@ -6,6 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -43,6 +44,7 @@ class Settings(BaseSettings):
     embedding_deployment: str = "text-embedding-3-small"
     prompt_cache_mode: Literal["explicit", "auto"] = "explicit"
     prompt_cache_key: str = "clouddesk:policies:v2"
+    prompt_cache_reasoning_effort: Literal["default", "low"] = "default"
     default_request_count: int = 5
     min_request_count: int = Field(default=5, ge=5, le=10)
     max_request_count: int = Field(default=10, ge=5, le=10)
@@ -52,6 +54,7 @@ class Settings(BaseSettings):
     doc_token_budget: int = Field(default=8000, ge=1)
     tight_kill_switch_usd: Decimal | None = Field(default=None, gt=0, allow_inf_nan=False)
     demo_access_code: SecretStr = SecretStr("")
+    demo_hidden_history_run_ids: frozenset[UUID] = frozenset()
     max_spend_per_hour_usd: Decimal = Field(default=Decimal("2.00"), gt=0, allow_inf_nan=False)
     foundry_mode: Literal["live", "fake"] = "live"
     replay_only: bool = False

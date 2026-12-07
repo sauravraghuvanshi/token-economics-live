@@ -17,6 +17,7 @@ from app.levers.prompt_caching import answer
 from app.levers.response_cache import ResponseCache
 from app.pricing import PriceBook
 from app.prompts import ANSWER_SCHEMA, EXTRACT_SCHEMA
+from app.runs import Demo, Run
 from app.settings import Settings
 
 
@@ -71,6 +72,7 @@ def test_pinned_agent_calls_verify_server_identity_and_preserve_usage():
             "type": "input_text", "text": "Stable policy prefix", "prompt_cache_breakpoint": {"mode": "explicit"},
         }]
         assert sent["store"] is False
+        assert "reasoning" not in sent
         return httpx.Response(200, headers={"x-request-id": "transport-1"}, json={
             "id": "resp_1", "model": settings.frontier_deployment, "usage": usage, "status": "completed",
             "agent_reference": {"name": response_agent, "version": "7"}, "output": [
@@ -97,11 +99,58 @@ def test_pinned_agent_calls_verify_server_identity_and_preserve_usage():
     asyncio.run(invoke())
 
 
+@pytest.mark.parametrize("reported_effort", ["low", None])
+async def test_prompt_caching_pins_both_lanes_and_requires_confirmed_reasoning(tmp_path, reported_effort):
+    settings = Settings(azure_openai_base_url="https://example.openai.azure.com/openai/v1/",
+                        foundry_project_endpoint="https://example.services.ai.azure.com/api/projects/example",
+                        foundry_mode="live", prompt_cache_reasoning_effort="low", data_dir=tmp_path)
+    dataset = load_dataset()
+    request = dataset.requests["prompt_caching"][0]
+    answer_text = json.loads((FIXTURES / "answers.json").read_text(encoding="utf-8"))[request.id]
+    posts = []
+
+    def respond(http_request):
+        body = json.loads(http_request.content)
+        posts.append(body)
+        reference = body["agent_reference"]
+        return httpx.Response(200, json={
+            "id": f"resp_{len(posts)}", "model": settings.frontier_deployment, "status": "completed",
+            "agent_reference": reference, "reasoning": {"effort": reported_effort},
+            "usage": {"input_tokens": 2300, "input_tokens_details": {"cached_tokens": 2047 if len(posts) == 2 else 0},
+                      "output_tokens": 90, "output_tokens_details": {"reasoning_tokens": 20}},
+            "output": [{"type": "message", "role": "assistant",
+                        "content": [{"type": "output_text", "text": json.dumps(answer_text)}]}],
+        })
+
+    async with mock_foundry(settings, respond) as live:
+        live.versions.update({spec.name: "7" for spec in catalog(settings).values()})
+        demo = Demo(settings, dataset, PriceBook.load(FIXTURES / "pricing.json"), live)
+        run = Run("prompt_caching", "default", 5, "live")
+        rows = [await demo.lane(run, request, 0, lane, None) for lane in ("control", "candidate")]
+        assert [cost for _, cost in demo.spend.entries] == [row["calls"][0]["cost_usd"] for row in rows]
+    control, candidate = posts
+    assert [p["agent_reference"] for p in posts] == [
+        {"type": "agent_reference", "name": f"tokecon-support-{lane}", "version": "7"}
+        for lane in ("baseline", "lever")
+    ]
+    assert control["reasoning"] == candidate["reasoning"] == {"effort": "low"}
+    assert "prompt_cache_key" not in control and "prompt_cache_breakpoint" not in json.dumps(control)
+    assert candidate["prompt_cache_key"] == settings.prompt_cache_key
+    assert candidate["prompt_cache_options"] == {"mode": "explicit", "ttl": "30m"}
+    assert candidate["input"][0]["content"][0]["prompt_cache_breakpoint"] == {"mode": "explicit"}
+    assert [row["totals"]["tokens"]["cached"] for row in rows] == [0, 2047]
+    if reported_effort == "low":
+        assert all(row["pass"] and row["calls"][0]["reasoning_effort"] == "low" for row in rows)
+    else:
+        assert all(not row["pass"] and row["status"] == "error" for row in rows)
+        assert all("did not confirm the requested reasoning effort" in row["miss_reasons"][0] for row in rows)
+
+
 @pytest.mark.parametrize("cache_mode", ["explicit", "auto"])
 async def test_response_cache_lanes_send_same_prompt_with_no_cache_key(cache_mode):
     settings = Settings(azure_openai_base_url="https://example.openai.azure.com/openai/v1/",
                         foundry_project_endpoint="https://example.services.ai.azure.com/api/projects/example",
-                        prompt_cache_mode=cache_mode)
+                        prompt_cache_mode=cache_mode, prompt_cache_reasoning_effort="low")
     agents = catalog(settings)
     posts = []
     dataset = load_dataset()
@@ -140,6 +189,7 @@ async def test_response_cache_lanes_send_same_prompt_with_no_cache_key(cache_mod
     for body in posts:
         assert body.get("prompt_cache_options") == ({"mode": "explicit"} if cache_mode == "explicit" else None)
         assert "prompt_cache_key" not in body and "prompt_cache_breakpoint" not in json.dumps(body)
+        assert "reasoning" not in body
 
 
 async def test_combined_generation_preserves_named_agents_for_each_workload_and_lane():

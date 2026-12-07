@@ -43,9 +43,9 @@ const attemptSetup = [
 export const experiments = {
   default: {
     change: "Put the same policies first so the model can reuse them. It still answers every question.",
-    watch: "Look for cache writes and reads. If the prefix is already warm, even the first request may show a read.",
+    watch: "Look for cache writes and reads. A warm prefix can hit on the first request. A hit still generates the answer, so it is not always faster.",
     steps: [
-      "Keep the model, support rules and answer checks fixed.",
+      "Keep the model, reasoning effort, support rules and answer checks the same in both lanes.",
       "Put shared instructions and policies before the question. Keep that text byte-for-byte identical; use cache settings the model supports.",
       "Check the actual usage for cache reads and writes, not just a cache setting. Compare cost per accepted answer.",
     ],
