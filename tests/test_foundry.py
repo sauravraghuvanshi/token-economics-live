@@ -389,7 +389,7 @@ async def test_readiness_rejects_a_router_still_returning_mini(tmp_path):
 
 @pytest.mark.parametrize("wrong_lane", ["control", "candidate", None])
 async def test_luna_readiness_requires_both_invoice_agents_to_return_luna(tmp_path, monkeypatch, wrong_lane):
-    cfg = Settings(data_dir=tmp_path, support_small_deployment="deployed-luna",
+    cfg = Settings(foundry_mode="live", data_dir=tmp_path, support_small_deployment="deployed-luna",
                    azure_openai_base_url="https://example.openai.azure.com/openai/v1/")
     agents = catalog(cfg)
     fake = FakeClient(cfg)
@@ -415,7 +415,7 @@ async def test_luna_readiness_requires_both_invoice_agents_to_return_luna(tmp_pa
 
 @pytest.mark.parametrize("wrong_call", ["invoice", "invoice_review", None])
 async def test_invoice_extraction_and_optional_reviewer_bill_and_require_luna(tmp_path, wrong_call):
-    cfg = Settings(data_dir=tmp_path, decision_deployment="", small_deployment="gpt-4.1-mini",
+    cfg = Settings(foundry_mode="live", data_dir=tmp_path, decision_deployment="", small_deployment="gpt-4.1-mini",
                    support_small_deployment="my-luna-alias")
 
     class Provider(FakeClient):
