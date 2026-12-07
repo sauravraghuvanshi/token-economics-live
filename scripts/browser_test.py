@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import Browser, Cookie, Locator, Page, Request, Response, expect, sync_playwright
 
+from app.dataset import DIRECT_ROUTING_MODE
 from app.guards import save_json
 from app.presenter import BENCHMARK_MODES
 
@@ -177,9 +178,13 @@ def verify_fake_mode(page: Page, title: str, mode: str, count: int, code: str | 
         expect(candidate("mr-03").get_by_text("Quality pool", exact=False)).to_be_visible()
         expect(page.locator("#kpis").get_by_text("2 models", exact=True)).to_be_visible()
         expect(page.locator("#readout")).to_contain_text("Input-cache reads: 0 → 0; writes: 0 → 0.")
-    elif mode == "decision_router":
+    elif mode in {"decision_router", DIRECT_ROUTING_MODE}:
         expect(candidate("mr-01").get_by_text("small recommendation", exact=False)).to_be_visible()
         expect(candidate("mr-03").get_by_text("frontier recommendation", exact=False)).to_be_visible()
+        if mode == DIRECT_ROUTING_MODE:
+            expect(page.locator("#readout")).to_contain_text("Answers were sent directly to the selected agents.")
+            expect(page.locator("#readout")).to_contain_text("Input-cache reads: 0 → 0; writes: 0 → 0.")
+            expect(candidate("mr-01").get_by_text("Routing fee", exact=False)).to_have_count(0)
     elif mode == "small_all":
         expect(candidate("mr-03").get_by_text("✕ Miss", exact=True)).to_be_visible()
     elif mode == "fact_guarded":
@@ -385,6 +390,10 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     expect(overview.locator(".demo-card[open]")).to_have_count(1)
     expect(routing.locator(".demo-card-body")).to_be_visible()
     expect(prompt.locator(".demo-card-body")).to_be_hidden()
+    routing.get_by_role("button", name="Open Model routing experiment").click()
+    expect(page.locator("#mode")).to_have_value(DIRECT_ROUTING_MODE)
+    expect(page.locator('#mode option[value="foundry_router"]')).to_have_text("Foundry Model Router · guided pools")
+    page.get_by_role("button", name="Demo overview", exact=True).click()
     prompt_header.click()
     expect(routing.locator(".demo-card-body")).to_be_hidden()
 
@@ -529,7 +538,10 @@ def verify_live_or_offline(page: Page, config: dict, first: bool, code: str | No
     for tab in config["tabs"].values():
         for mode in tab["modes"]:
             open_mode(page, tab["title"], mode)
-            expect(page.locator("#replay")).to_be_enabled()
+            if mode == DIRECT_ROUTING_MODE and mode not in tab["recordings"]:
+                expect(page.locator("#replay")).to_be_disabled()
+            else:
+                expect(page.locator("#replay")).to_be_enabled()
             if live:
                 for lane in tab["agents"][mode].values():
                     for agent in lane:
@@ -540,7 +552,9 @@ def verify_live_or_offline(page: Page, config: dict, first: bool, code: str | No
             verify_layout(page)
 
     scoreboard_badge = "LIVE" if live else "REPLAY · LIVE recording"
-    verify_scoreboard(page, 9, scoreboard_badge)
+    rows = page.request.get("/api/scoreboard").json()["runs"]
+    expected_rows = 9 + int(any(row["mode"] == DIRECT_ROUTING_MODE for row in rows))
+    verify_scoreboard(page, expected_rows, scoreboard_badge)
     if first and screenshots:
         page.screenshot(path=screenshots / "tokecon-presenter-scoreboard.png", animations="disabled")
     if first:
@@ -566,7 +580,7 @@ def verify_live_or_offline(page: Page, config: dict, first: bool, code: str | No
             expect(access).to_be_visible()
             access.get_by_role("button", name="Cancel", exact=True).click()
             expect(access).not_to_be_visible()
-    verify_scoreboard(page, 9, scoreboard_badge)
+    verify_scoreboard(page, expected_rows, scoreboard_badge)
 
 
 def latency_sample(page: Page, tab: dict, lever: str, mode: str, source: str,
@@ -608,6 +622,10 @@ def latency_sample(page: Page, tab: dict, lever: str, mode: str, source: str,
         if any(row["status"] != "ok" or row["pass"] != (row["request_id"] not in {"inv-03", "inv-06"})
                for row in rows):
             problems.append(f"{lane}: an input did not produce its expected outcome.")
+        if mode == DIRECT_ROUTING_MODE:
+            expected_calls = ["decision", "chat"] if lane == "candidate" else ["chat"]
+            if any([call["kind"] for call in row["calls"]] != expected_calls for row in rows):
+                problems.append(f"{lane}: the run did not dispatch directly to the answer agent.")
         if source == "live" and any(
             not call.get("raw_usage") or call["cost_usd"] is None
             or (call["kind"] in {"chat", "router"}
@@ -622,7 +640,7 @@ def latency_sample(page: Page, tab: dict, lever: str, mode: str, source: str,
     if lever == "prompt_caching" and a["tokens"]["cached"] <= c["tokens"]["cached"]:
         problems.append("The candidate did not read more cached input.")
     elif lever == "model_routing" and set(a["route_mix"]) != {"small", "frontier"}:
-        problems.append("Guided routing did not use both model tiers.")
+        problems.append("Routing did not use both model tiers.")
     elif lever == "response_cache" and (a["cache_hits"] != 4 or c["model_calls"] - a["model_calls"] != 4):
         problems.append("Fact-guarded caching did not skip the four expected answer calls.")
     elif lever == "retry_killswitch" and a["calls"] >= c["calls"]:
@@ -749,7 +767,7 @@ def main() -> None:
               return faces.every(group => group.length && group.every(face => face.status === "loaded"));
             }"""), "Both self-hosted fonts must load."
             mode_count = sum(len(tab["modes"]) for tab in config["tabs"].values())
-            assert mode_count == 9, "Configure the full set of nine modes before verification."
+            assert mode_count == 10, "Configure the full set of ten modes before verification."
             if args.source != "fake":
                 verify_live_or_offline(page, config, width == 1920, code, args.screenshots)
                 if args.source == "live":
@@ -781,13 +799,13 @@ def main() -> None:
             expect(page.locator("#status")).to_have_text(re.compile(r"^REPLAY · recorded .+ IST · FAKE DATA$"))
             verify_progress(page, config["tabs"]["prompt_caching"]["max"], "requests")
             assert page.locator("#kpis").inner_text() == before
-            verify_scoreboard(page, 9, "REPLAY · FAKE recording")
+            verify_scoreboard(page, mode_count, "REPLAY · FAKE recording")
             verify_demo_mode(page, config, code)
             verify_themes(page)
             page.reload()
             verify_demo_landing(page)
             assert not errors, errors
-            print(f"{width}x{height}: nine Fake modes, Scoreboard and combined Demo mode passed.", flush=True)
+            print(f"{width}x{height}: {mode_count} Fake modes, Scoreboard and combined Demo mode passed.", flush=True)
             context.close()
         browser.close()
 

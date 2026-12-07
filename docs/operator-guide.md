@@ -204,7 +204,7 @@ the first input so probe calls do not compete with either lane.
 [The workflow](../.github/workflows/ci-deploy.yml) runs offline on pushes and pull
 requests. It packages the tested revision without local state or stale recordings,
 then exercises that ZIP with five Fake rounds and replays at each workload size.
-Chromium verifies the nine modes at two projector sizes and on mobile. Main's
+Chromium verifies the ten modes at two projector sizes and on mobile. Main's
 `tokecon-fake-smoke` artifact contains the synthetic results, not Azure measurements.
 Only the current `main` revision in the [private repository](https://github.com/sauravraghuvanshi/token-economics-live)
 can deploy. The publish job is disabled until `AZURE_DEPLOY_ENABLED` is `true`. A fork
@@ -311,7 +311,7 @@ without disabling CI.
    deployment uses `TIGHT_KILL_SWITCH_USD=0.00025`. It checks the budget after
    a failed attempt, not partway through a model call. This tight limit can
    also stop a recoverable invoice before a second attempt.
-5. Run all nine modes five times at both default and maximum sizes. Keep both
+5. Run all ten modes five times at both default and maximum sizes. Keep both
    JSON reports and verify the release ID. Confirm ten-request timings against
    the 90-second target, at least two actual model families in the guided mode,
    both Decision tiers, zero input-cache reads in guided routing, no baseline writes,
@@ -336,7 +336,7 @@ python -m scripts.export_replays --base-url $url
 The smoke check verifies real model usage, agent identity, event order, exact
 call/row/KPI sums, invoice fields and accepted counts. It reports observed
 grades and timing, not a guarantee of identical model answers. Full story
-verification requires all nine modes, including the configured tight budget.
+verification requires all ten modes, including the configured tight budget.
 The browser check uses a process-local `DEMO_ACCESS_CODE`. It checks all
 briefs and both self-hosted fonts at 1920×1080, 1366×768 and 390×844, then
 exercises Replay and the access dialog. If given the demo code, it also
@@ -375,7 +375,8 @@ detail for the same experiment and restores its Scoreboard.
 
 - Use comparable runs to establish **Best Outcome**. The headline uses the
   full batch when available and matches configuration, prices, source, and
-  initial cache reads. Fresh-input and shared-prefix routing are not compared.
+  initial cache reads. The Model routing headline uses direct dispatch only;
+  guided-pool and shared-prefix results remain available under their own modes.
   The best qualifying strategy has the lowest median unit-cost change across
   its latest five matched runs, and the card shows the real run nearest that
   median. Ties and non-qualifying comparisons show a current measurement, not a
@@ -397,6 +398,12 @@ detail for the same experiment and restores its Scoreboard.
   repeating the question or conclusion. Prefix hits still generate, routing adds classification,
   response-cache misses still generate (and similarity checks add an embedding
   call), and attempt limits help repeated failures rather than early passes.
+- **Decision router · direct dispatch** calls Decision once and sends the
+  answer request straight to the selected mini or frontier agent. Unlike guided
+  pools, it does not call the Model Router after choosing the tier. It uses the
+  same fresh question and full policies in both lanes. Both classification and
+  generation count; hard and uncertain cases keep the frontier model. Reads or
+  writes reported by either lane invalidate the isolated savings verdict.
 - Open **Combined comparison** and select **Run combined comparison** (requires Decision). At the default
   maximum, both lanes process ten support tickets and six invoices. The
   optimized lane checks a run-local fact cache before routing; misses use a
@@ -418,7 +425,7 @@ detail for the same experiment and restores its Scoreboard.
 
 For the original experiment walkthrough:
 
-- **Day before:** finish the dry run, export and review all nine genuine Live
+- **Day before:** finish the dry run, export and review the genuine Live
   recordings, then commit them under [`replays/`](../replays/). Save a screenshot of the Live
   Scoreboard for the backup slide. Fake results are never a substitute for Live.
 - **Before going on:** sign in to the HTTPS app, check the green Foundry pill,

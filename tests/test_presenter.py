@@ -1,4 +1,4 @@
-from app.dataset import COMBINED_LEVER, COMBINED_MODE, WORKLOAD_VERSION
+from app.dataset import COMBINED_LEVER, COMBINED_MODE, DIRECT_ROUTING_MODE, WORKLOAD_VERSION
 from app.presenter import evidence, lever_benchmark, representative
 from app.recordings import Recordings
 from app.runs import TABS
@@ -57,6 +57,27 @@ def test_routing_baselines_are_not_ranked_against_each_other():
     shared = {**measurement(1, "-80"), "lever": "model_routing", "mode": "decision_router"}
     selected = lever_benchmark("model_routing", "foundry_router", 10, [guided, shared], [])
     assert selected["best"] and selected["result"] == guided
+
+
+def test_live_routing_prefers_direct_dispatch_without_relabeling_guided_history(tmp_path):
+    store = Recordings(Settings(foundry_mode="live", data_dir=tmp_path))
+    guided = {**measurement(1, "-40", reads=[False, False]), "lever": "model_routing", "mode": "foundry_router",
+              "benchmark": "current", "started_at": "2026-12-07T10:00:00Z"}
+    store.add_demo_run(guided)
+    live = evidence(store, TABS, "current", 16)
+    assert (live["benchmarks"][1]["mode"], live["benchmarks"][1]["result"]) == (DIRECT_ROUTING_MODE, None)
+    assert live["history"] == [guided]
+
+    offline = Recordings(Settings(replay_only=True, data_dir=tmp_path))
+    saved = evidence(offline, TABS, "current", 16)["benchmarks"][1]
+    assert saved["mode"] == "foundry_router" and saved["result"]["source"] == "replay"
+
+    direct = {**guided, **measurement(2, "-20", reads=[False, False]), "lever": "model_routing",
+              "mode": DIRECT_ROUTING_MODE, "started_at": "2026-12-07T11:00:00Z"}
+    store.add_demo_run(direct)
+    live = evidence(store, TABS, "current", 16)
+    assert live["benchmarks"][1]["result"] == direct and live["benchmarks"][1]["samples"] == 1
+    assert live["history"] == [direct, guided]
 
 
 def test_history_preserves_prior_completed_runs_and_deduplicates(tmp_path):

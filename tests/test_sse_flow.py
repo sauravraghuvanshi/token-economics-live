@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.agents import catalog
-from app.dataset import COMBINED_LEVER, COMBINED_MODE, WORKLOAD_VERSION
+from app.dataset import COMBINED_LEVER, COMBINED_MODE, DIRECT_ROUTING_MODE, WORKLOAD_VERSION
 from app.fake import FakeClient
 from app.guards import SpendLimit, SpendWindow
 from app.kpis import kpis
@@ -20,6 +20,7 @@ from app.status import StatusProbe
 
 MODES = [
     ("prompt_caching", "default"),
+    ("model_routing", DIRECT_ROUTING_MODE),
     ("model_routing", "foundry_router"),
     ("model_routing", "decision_router"),
     ("model_routing", "small_all"),
@@ -114,10 +115,17 @@ def test_two_completed_runs_of_every_mode_and_replay(api, lever, mode):
         assert {call["response_model"] for row in candidate for call in row["calls"] if call["kind"] == "router"} == {
             "gpt-4.1-mini", "gpt-6.1-sol",
         }
-    elif mode == "decision_router":
+    elif mode in {"decision_router", DIRECT_ROUTING_MODE}:
         assert candidate[2]["lever_detail"]["tier"] == "frontier"
         assert candidate[0]["lever_detail"]["tier"] == "small"
         assert len(candidate[0]["calls"][0]["sent"]["state"]) < 150
+        if mode == DIRECT_ROUTING_MODE:
+            assert all(row["pass"] and [call["kind"] for call in row["calls"]] == ["decision", "chat"]
+                       for row in candidate)
+            assert all(len(row["calls"]) == 1 for row in control)
+            for lane in ("control", "candidate"):
+                tokens = events[-1][1]["summary"][lane]["tokens"]
+                assert tokens["cached"] == tokens["cache_write"] == 0
     elif mode == "small_all":
         assert control[2]["pass"] and not candidate[2]["pass"] and not candidate[4]["pass"]
     elif mode == "fact_guarded":
@@ -173,7 +181,7 @@ def test_combined_stream_records_five_matched_runs_and_replays_without_calls(api
     initial = api.get("/api/demo").json()
     assert set(config["tabs"]) == {lever for lever, _ in MODES}
     assert set((row["lever"], row["mode"]) for row in initial["benchmarks"]) == {
-        ("prompt_caching", "default"), ("model_routing", "foundry_router"),
+        ("prompt_caching", "default"), ("model_routing", DIRECT_ROUTING_MODE),
         ("response_cache", "fact_guarded"), ("retry_killswitch", "guardrails"),
     }
     assert initial["combined_result"] is None and not initial["combined"]["recording_available"]
@@ -398,6 +406,7 @@ def test_stop_blocks_future_baseline_retries_without_replacing_evidence(tmp_path
     ("model_routing", "foundry_router", "mr-01", "control", "cache_write_tokens", False),
     ("model_routing", "foundry_router", "mr-03", "candidate", "cached_tokens", False),
     ("model_routing", "foundry_router", "mr-03", "candidate", "cache_write_tokens", True),
+    ("model_routing", DIRECT_ROUTING_MODE, "mr-03", "candidate", "cache_write_tokens", False),
     (COMBINED_LEVER, COMBINED_MODE, "rc-01", "control", "cached_tokens", False),
 ])
 def test_input_cache_meters_control_isolated_verdict(tmp_path, lever, mode, request_id, lane, meter, comparable):

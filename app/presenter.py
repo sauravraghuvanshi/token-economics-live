@@ -6,7 +6,7 @@ from decimal import Decimal
 from statistics import median
 from typing import Any
 
-from .dataset import COMBINED_LEVER, COMBINED_MODE, WORKLOAD_VERSION
+from .dataset import COMBINED_LEVER, COMBINED_MODE, DIRECT_ROUTING_MODE, WORKLOAD_VERSION
 from .pricing import PriceBook
 from .prompts import ROLE_INSTRUCTIONS
 from .recordings import Recordings
@@ -14,7 +14,7 @@ from .settings import MAX_DOCUMENT_RETRIES, Settings
 
 BENCHMARK_MODES = {
     "prompt_caching": "default",
-    "model_routing": "foundry_router",
+    "model_routing": DIRECT_ROUTING_MODE,
     "response_cache": "fact_guarded",
     "retry_killswitch": "guardrails",
 }
@@ -78,7 +78,8 @@ def representative(samples: list[dict[str, Any]]) -> dict[str, Any]:
 
 def lever_benchmark(lever: str, mode: str, count: int, current: list[dict[str, Any]],
                     archived: list[dict[str, Any]]) -> dict[str, Any]:
-    matches = [r for r in current if r["lever"] == lever and not r["earlier_policy"]]
+    matches = [r for r in current if r["lever"] == lever and not r["earlier_policy"]
+               and (mode != DIRECT_ROUTING_MODE or r["mode"] == mode)]
     primary = {"lever": lever, "mode": mode, "count": count, "best": False}
     if not matches:
         saved = next((r for r in archived if (r["lever"], r["mode"]) == (lever, mode)
@@ -123,8 +124,11 @@ def evidence(recordings: Recordings, tabs: dict[str, dict[str, Any]], signature:
         history = [{**r, "source": "replay"} for r in history if r["results_source"] == "live"]
         current = [{**r, "source": "replay"} for r in current]
 
+    preferred = BENCHMARK_MODES
+    if cfg.replay_only and not any(r["mode"] == DIRECT_ROUTING_MODE for r in (*current, *archived)):
+        preferred = {**preferred, "model_routing": "foundry_router"}
     benchmarks = [lever_benchmark(lever, mode, 6 if lever == "retry_killswitch" else cfg.max_request_count,
-                                  current, archived) for lever, mode in BENCHMARK_MODES.items()]
+                                  current, archived) for lever, mode in preferred.items()]
     history.sort(key=lambda r: r["started_at"], reverse=True)
     latest = next((r for r in [*current, *archived] if r["lever"] == COMBINED_LEVER
                    and r["count"] == combined_count and not r["earlier_policy"]), None)

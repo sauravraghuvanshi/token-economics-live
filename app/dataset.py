@@ -17,6 +17,7 @@ SUPPORT_LEVERS = ("prompt_caching", "model_routing", "response_cache")
 WORKLOAD_VERSION = "english-foundry-v6.4"
 COMBINED_LEVER = "combined"
 COMBINED_MODE = "all_levers"
+DIRECT_ROUTING_MODE = "direct_router"
 
 
 class Expectations(BaseModel):

@@ -2,6 +2,7 @@ import re
 from typing import Any
 
 from ..calls import CallSession
+from ..dataset import DIRECT_ROUTING_MODE
 from ..foundry import ModelError, Reply
 from ..settings import Settings
 from .prompt_caching import answer
@@ -65,17 +66,15 @@ async def route(calls: CallSession, cfg: Settings, policies: str, text: str, tim
                 router_mode = "cost" if small else "quality"
             elif small:
                 deployment, detail["tier"] = cfg.small_deployment, "small"
-    # Break the shared prefix in both guided lanes. The router does not accept
-    # explicit cache controls, so only the direct baseline can opt out of writes.
-    fresh_input = mode == "foundry_router"
+    fresh_input = mode in {DIRECT_ROUTING_MODE, "foundry_router"}
     pool = ROUTER_POOLS[router_mode] if router_mode else ()
     controls = {"routing_config": {
         "mode": router_mode, "models": list(pool), "session_affinity": {"strategy": "none"},
     }} if router_mode else None
     reply = await answer(calls, cfg, policies, text, timestamp, ticket, deployment=deployment,
                          kind=kind, policies_first=not fresh_input, cache_prompt=not fresh_input,
-                         explicit_supported=(fresh_input and lane == "control")
-                         or (cache_key is not None and deployment == cfg.frontier_deployment),
+                         explicit_supported=deployment == cfg.frontier_deployment
+                         and (fresh_input or cache_key is not None),
                          additional=controls, cache_key=cache_key)
     detail["answer_model"] = reply.model
     if router_mode:

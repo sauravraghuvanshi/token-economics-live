@@ -124,9 +124,9 @@
           <p><strong>Best Outcome</strong> means the lowest median change in cost per accepted outcome among
             comparable strategies that held quality. We show a real measurement nearest that median.
             It is a cost verdict, not a speed ranking.</p>
-          <p>Comparisons use the same workload size, source, settings, and initial cache-read state. Fresh-input
-            routing and shared-prefix routing are not ranked together. A saved recording or a run that did not
-            qualify is shown as a current outcome, not a best outcome.</p>
+          <p>Comparisons use the same workload size, source, settings, and initial cache-read state. The Model
+            routing card uses direct dispatch; guided-pool runs remain in history under their own strategy.
+            A saved recording or a run that did not qualify is shown as a current outcome, not a best outcome.</p>
           <p>Prompt caches expire under the provider's policy. Changing the model or deployment can start a separate
             cache. A reused response must still pass the same checks.</p>
           <p>Latency is measured per input, not for the whole batch. Individual levers report call time

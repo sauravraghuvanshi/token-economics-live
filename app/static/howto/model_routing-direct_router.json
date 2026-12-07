@@ -1,0 +1,5 @@
+{
+  "control": "return await generate(agent=BASELINE_AGENT, input=fresh_full_policy_input,\n                      prompt_cache_options={\"mode\": \"explicit\"})",
+  "candidate": "tier, confidence = await classify_with_decision(question)\nif tier == \"small\" and confidence >= DECISION_CONFIDENCE_MIN:\n    return await generate(agent=MINI_AGENT, input=fresh_full_policy_input)\nreturn await generate(agent=FRONTIER_AGENT, input=fresh_full_policy_input,\n                      prompt_cache_options={\"mode\": \"explicit\"})",
+  "note": "Build the same full input in both lanes, with unique ticket text before the policies. Use explicit cache mode without a breakpoint only on supported frontier deployments. Pin agent versions and include classification and generation in the receipt. The candidate does not call Foundry Model Router."
+}

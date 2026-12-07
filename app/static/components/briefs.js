@@ -50,6 +50,15 @@ export const experiments = {
       "Check the actual usage for cache reads and writes, not just a cache setting. Compare cost per accepted answer.",
     ],
   },
+  direct_router: {
+    change: "Classify once, then call the selected Foundry agent directly: mini for confident routine requests, frontier for hard or uncertain ones. There is no second model-router step.",
+    watch: "Inspect both the Decision and answer calls. Compare their full elapsed time and check zero input-cache reads and writes.",
+    steps: [
+      "Send only the question to Decision. Choose mini only when the small recommendation meets the confidence threshold.",
+      "Call the selected version-pinned agent directly with the full policies. Put unique ticket text first in both lanes and disable input caching on supported frontier calls.",
+      "Include classification and answer time and cost. Withhold the verdict if either lane reports input-cache reads or writes.",
+    ],
+  },
   foundry_router: {
     change: "Classify the question, then use Foundry Model Router to send routine cases to GPT-4.1-mini and hard cases to the same frontier model as the baseline.",
     watch: "Check for zero cache reads in both lanes. The router can still write to cache; those charges count against routing.",

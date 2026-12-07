@@ -67,15 +67,19 @@ size, select **Run**, and enter the code provided by the demo operator.
 3. Use **How to implement** for the selected mode's implementation steps. Open **Scoreboard** to compare cost per accepted outcome, its change, and average latency across modes. The experiment still shows total model cost and pass counts.
 
 A lever can lower cost without lowering latency. Prefix hits still generate an
-answer, routing adds classification, response-cache misses still call the model,
-and attempt limits help repeated failures, not invoices that already pass early.
+answer, response-cache misses still call the model, and attempt limits help
+repeated failures, not invoices that already pass early. **Decision router ·
+direct dispatch** is the Model routing default. It classifies once, then calls
+the selected Foundry answer agent directly. **Foundry Model Router · guided pools**
+is still selectable; its measurements stay separate.
 Both views show the same latency for the same run. See the
 [browser latency check](docs/operator-guide.md#hosted-access-and-readiness) for
 repeating each lever in both views without filtering out slower samples.
 
-The [included recordings](replays/) cover all nine modes at full size.
+The [included recordings](replays/) cover the nine original modes at full size.
 [Play them offline](#replay-a-live-recording-offline), or use the hosted app to
-replay the latest saved run for the selected mode.
+replay the latest saved run for the selected mode. Direct dispatch needs its
+own recording.
 
 The combined comparison runs the same support tickets and invoices in both
 lanes. It divides the total measured model spend (including classification and
@@ -203,7 +207,7 @@ sign-in-protected app without accessing its demo APIs. See the
 
 ## Run locally
 
-Use **Python 3.12**. Fake mode runs all nine scenarios without Azure credentials.
+Use **Python 3.12**. Fake mode runs all ten scenarios without Azure credentials.
 
 ```powershell
 git clone https://github.com/sauravraghuvanshi/token-economics-live.git

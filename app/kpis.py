@@ -3,7 +3,7 @@
 from decimal import Decimal
 from typing import Any
 
-from .dataset import COMBINED_LEVER
+from .dataset import COMBINED_LEVER, DIRECT_ROUTING_MODE
 from .pricing import percentage, usd
 from .usage import Usage
 
@@ -54,7 +54,7 @@ def kpis(results: list[dict[str, Any]], *, lever: str, mode: str, baseline_stop_
     baseline_stopped = any(row["lever_detail"].get("manual_stop") for row in results)
     prompt_cache_activity = False
     cohorts: dict[str, dict[str, dict[str, Any]]] = {}
-    if lever == "response_cache":
+    if lever == "response_cache" or (lever, mode) == ("model_routing", DIRECT_ROUTING_MODE):
         prompt_cache_activity = any(lane["tokens"][key] for lane in (control, candidate)
                                     for key in ("cached", "cache_write"))
     elif (lever, mode) == ("model_routing", "foundry_router"):

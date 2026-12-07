@@ -8,7 +8,7 @@ import pytest
 
 from app.agents import catalog
 from app.calls import CallSession
-from app.dataset import COMBINED_LEVER, COMBINED_MODE, load_dataset
+from app.dataset import COMBINED_LEVER, COMBINED_MODE, DIRECT_ROUTING_MODE, load_dataset
 from app.fake import FIXTURES
 from app.foundry import CallContext, LiveClient, ModelError
 from app.guards import SpendWindow
@@ -259,6 +259,60 @@ async def test_foundry_router_sends_preview_controls_and_verifies_paid_selection
             ]
             assert calls.cost is not None and calls.cost > 0
     assert len(posted) == 13
+
+
+@pytest.mark.parametrize(("tier", "confidence", "agent_key"), [
+    ("small", 0.98, "support-lever-small"),
+    ("small", 0.61, "support-lever"),
+    ("frontier", 0.98, "support-lever"),
+])
+async def test_direct_routing_calls_decision_then_the_pinned_answer_agent(tier, confidence, agent_key):
+    settings = Settings(azure_openai_base_url="https://example.openai.azure.com/openai/v1/",
+                        foundry_endpoint="https://example.services.ai.azure.com",
+                        foundry_project_endpoint="https://example.services.ai.azure.com/api/projects/example")
+    agents = catalog(settings)
+    specs = iter((agents["support-baseline"], agents[agent_key]))
+    bodies = []
+    steps = []
+    question = "Can we move a service credit to another account?"
+
+    def respond(request):
+        sent = json.loads(request.content)
+        if request.url.path.endswith("/systemone"):
+            steps.append("decision")
+            assert sent["state"] == question and set(sent["questions"]) == {"tier"}
+            return httpx.Response(200, json={"model": "microsoft-decision-1.1", "usage": {"input_tokens": 21},
+                                             "answers": {"tier": {"choice": tier, "probabilities": {tier: confidence}}}})
+        steps.append("answer")
+        spec = next(specs)
+        assert request.url.path.endswith("/openai/v1/responses")
+        assert sent["agent_reference"] == {"type": "agent_reference", "name": spec.name, "version": "7"}
+        assert "Foundry-Features" not in request.headers and "routing_config" not in sent
+        assert "prompt_cache_key" not in sent and "prompt_cache_breakpoint" not in json.dumps(sent["input"])
+        assert sent.get("prompt_cache_options") == (
+            {"mode": "explicit"} if spec.deployment == settings.frontier_deployment else None
+        )
+        bodies.append(sent["input"])
+        return httpx.Response(200, json={
+            "id": f"resp_{len(bodies)}", "model": spec.deployment, "status": "completed",
+            "agent_reference": sent["agent_reference"], "usage": {"input_tokens": 2100, "output_tokens": 120},
+        })
+
+    prices = PriceBook.load(FIXTURES / "pricing.json")
+    async with mock_foundry(settings, respond) as live:
+        live.versions.update({spec.name: "7" for spec in agents.values()})
+        for lane in ("control", "candidate"):
+            ctx = CallContext("model_routing", DIRECT_ROUTING_MODE, lane, "subject")
+            calls = CallSession(live, prices, ctx, None)
+            _, detail = await route(calls, settings, "Full policy corpus", question, "now", "ticket")
+            if lane == "candidate":
+                assert [call["kind"] for call in calls.calls] == ["decision", "chat"]
+                assert Decimal(detail["classification_cost_usd"]) > 0 and "routing_fee_usd" not in detail
+
+    assert steps == ["answer", "decision", "answer"]
+    assert bodies[0] == bodies[1]
+    text = bodies[0][1]["content"][0]["text"]
+    assert text.startswith("Received now") and text.endswith("Full policy corpus")
 
 
 @pytest.mark.parametrize("endpoint", [

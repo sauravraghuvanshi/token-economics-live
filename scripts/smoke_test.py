@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 
 from app.agents import catalog
-from app.dataset import WORKLOAD_VERSION, load_dataset
+from app.dataset import DIRECT_ROUTING_MODE, WORKLOAD_VERSION, load_dataset
 from app.settings import Settings
 
 MODEL_KINDS = {"chat", "router", "embedding", "decision"}
@@ -146,10 +146,8 @@ def validate_run(client, lever, mode, count, source, check_stories, safety_check
     if check_stories:
         control, candidate_summary = summary["control"], summary["candidate"]
         candidate = [r for r in rows if r["lane"] == "candidate"]
-        if lever == "response_cache" and any(
-            lane["tokens"][key] for lane in (control, candidate_summary) for key in ("cached", "cache_write")
-        ):
-            failures.append("Prompt-cache reads or writes contaminated the response-cache comparison.")
+        if (lever == "response_cache" or mode == DIRECT_ROUTING_MODE) and summary["prompt_cache_activity"]:
+            failures.append("Prompt-cache reads or writes contaminated the isolated comparison.")
         if mode == "foundry_router" and (control["tokens"]["cached"] or control["tokens"]["cache_write"]
                                          or candidate_summary["tokens"]["cached"]):
             failures.append("Prompt-cache reuse or a baseline write contaminated the guided routing comparison.")
@@ -163,10 +161,11 @@ def validate_run(client, lever, mode, count, source, check_stories, safety_check
                 failures.append("A saved answer still triggered generation.")
         if lever != "retry_killswitch" and control["accepted"] != count:
             failures.append("The support baseline did not accept every request.")
-        if mode in {"default", "foundry_router", "decision_router", "fact_guarded"}:
+        if mode in {"default", "foundry_router", "decision_router", DIRECT_ROUTING_MODE, "fact_guarded"}:
             if candidate_summary["accepted"] != count:
                 failures.append("The recommended support path did not accept every request.")
-            if (source == "live" and (count == 10 or mode == "foundry_router") and summary["complete"]
+            if (source == "live" and (count == 10 or mode in {"foundry_router", DIRECT_ROUTING_MODE})
+                    and summary["complete"]
                     and candidate_summary["cpa_usd"] is not None and control["cpa_usd"] is not None
                     and Decimal(candidate_summary["cpa_usd"]) >= Decimal(control["cpa_usd"])):
                 failures.append("The recommended support path did not lower cost per accepted request.")
@@ -185,11 +184,16 @@ def validate_run(client, lever, mode, count, source, check_stories, safety_check
                       for r in candidate for c in r["calls"] if c["kind"] == "router" and c.get("response_model")}
             if len(models) < 2 or {r["lever_detail"].get("router_mode") for r in candidate} != {"cost", "quality"}:
                 failures.append("The answer workload did not use both routing pools and at least two model families.")
-        elif mode == "decision_router":
+        elif mode in {"decision_router", DIRECT_ROUTING_MODE}:
             for key in ("mr-03/candidate", "mr-05/candidate", "mr-07/candidate", "mr-09/candidate"):
                 see(key, lambda r: r["tier"] == "frontier", f"Decision router did not escalate {key}.")
             if not any(r["tier"] == "small" for k, r in signal.items() if k.endswith("/candidate")):
                 failures.append("The decision router did not send any request to the small model.")
+            if mode == DIRECT_ROUTING_MODE and any(
+                [c["kind"] for c in row["calls"]] != (["decision", "chat"] if row["lane"] == "candidate" else ["chat"])
+                or row["lever_detail"].get("routing_fee_usd") is not None for row in rows
+            ):
+                failures.append("Expected direct answer calls with one Decision call only in the candidate lane.")
         elif mode == "small_all":
             if any(r["lever_detail"].get("tier") != "small" for r in candidate):
                 failures.append("Small-only mode used a different tier.")
@@ -277,11 +281,11 @@ def main():
             or not status["prices_verified"] or status["missing_prices"]
         ):
             raise SystemExit("Live smoke requires five responding deployments, six active agents and verified prices.")
-        expected_modes = {"default", "foundry_router", "decision_router", "small_all", "fact_guarded", "naive",
-                          "guardrails", "no_retries", "tight"}
+        expected_modes = {"default", "foundry_router", "decision_router", DIRECT_ROUTING_MODE, "small_all",
+                          "fact_guarded", "naive", "guardrails", "no_retries", "tight"}
         configured_modes = {mode for tab in config["tabs"].values() for mode in tab["modes"]}
         if not opts.mode and opts.assert_stories and configured_modes != expected_modes:
-            raise SystemExit(f"Full story verification requires all nine modes. Found {sorted(configured_modes)}.")
+            raise SystemExit(f"Full story verification requires all ten modes. Found {sorted(configured_modes)}.")
         for i in range(opts.rounds):
             for lever, tab in config["tabs"].items():
                 for mode in tab["modes"]:

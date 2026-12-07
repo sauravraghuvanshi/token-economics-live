@@ -10,7 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 from .calls import CallSession
-from .dataset import COMBINED_LEVER, WORKLOAD_VERSION, Dataset, Invoice, Request
+from .dataset import COMBINED_LEVER, DIRECT_ROUTING_MODE, WORKLOAD_VERSION, Dataset, Invoice, Request
 from .foundry import CallContext, ModelClient, ModelError
 from .grading import grade, parse_answer
 from .guards import SpendLimit, SpendWindow
@@ -34,7 +34,8 @@ TABS: dict[str, dict[str, Any]] = {
     },
     "model_routing": {
         "title": "Model routing", "subtitle": "Send routine work to a cheaper model; keep hard cases on the frontier.",
-        "modes": {"foundry_router": "Foundry Model Router · guided pools", "decision_router": "Decision router (pre-RAG)",
+        "modes": {DIRECT_ROUTING_MODE: "Decision router · direct dispatch",
+                  "foundry_router": "Foundry Model Router · guided pools", "decision_router": "Decision router (pre-RAG)",
                   "small_all": "Small model for all · trap"},
     },
     "response_cache": {

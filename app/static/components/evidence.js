@@ -104,10 +104,11 @@ function measured(lever, mode, run) {
       const starts = mix.length ? `With the lever: ${modelNames(mix)}. ` : "";
       const dips = changed.filter(row => row.status !== "error" && !row.pass);
       if (mode === "small_all") return `${starts}${dips.length ? `Misses${examples(dips)}.` : "No misses in the changed lane."}`;
-      if (mode === "decision_router") {
+      if (mode === "decision_router" || mode === "direct_router") {
         const classified = select(changed, d => d.confidence != null);
         const escalated = select(classified, d => d.decision_tier === "small" && d.tier === "frontier");
-        return `${starts}${plural(classified.length, "recorded decision")}; ${plural(escalated.length, "small recommendation")} sent to frontier.`;
+        return `${starts}${plural(classified.length, "recorded decision")}; ${plural(escalated.length, "small recommendation")} sent to frontier.`
+          + (mode === "direct_router" ? ` Answers were sent directly to the selected agents.${inputCache(c, a)}` : "");
       }
       const fees = select(changed, d => d.routing_fee_usd != null);
       const pools = select(changed, d => d.router_mode === "quality");
