@@ -56,7 +56,7 @@ class Settings(BaseSettings):
     prompt_cache_mode: Literal["explicit", "auto"] = "explicit"
     prompt_cache_key: str = "clouddesk:policies:v2"
     prompt_cache_reasoning_effort: Literal["default", "low"] = "default"
-    routing_answer_profile: Literal["adaptive", "model_only"] = "adaptive"
+    routing_answer_profile: Literal["adaptive", "model_only"] = "model_only"
     default_request_count: int = 5
     min_request_count: int = Field(default=5, ge=5, le=10)
     max_request_count: int = Field(default=10, ge=5, le=10)

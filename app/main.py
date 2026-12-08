@@ -11,12 +11,13 @@ from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .agents import catalog, lane_keys
+from .agents import ROUTING_BUDGETS, catalog, lane_keys
 from .dataset import COMBINED_LEVER, COMBINED_MODE, WORKLOAD_VERSION, Invoice, load_dataset
 from .fake import FIXTURES, FakeClient
 from .foundry import CallContext, LiveClient, ModelClient, ModelError
 from .grading import parse_answer
 from .guards import SpendLimit, authorized, check_access
+from .levers.model_routing import PROFILE_ROUTING_MODES
 from .presenter import evidence
 from .pricing import PriceBook, usd
 from .runs import TABS, Demo, Run, now
@@ -35,6 +36,7 @@ class StartRun(BaseModel):
     lever: str
     mode: str
     count: int = Field(strict=True)
+    published_effort: bool = Field(default=False, strict=True)
 
 
 class AskCache(BaseModel):
@@ -201,6 +203,8 @@ def create_app(config: Settings | None = None, client: ModelClient | None = None
                 "allowed_small_models": LUNA_MODELS,
                 "invoice_model": cfg.support_small_model,
                 "routing_answer_profile": cfg.routing_answer_profile,
+                "routing_budget_agents": {mode: [ROUTING_BUDGETS[key][0] for key in lane_keys("model_routing", mode)["candidate"]]
+                                          for mode in PROFILE_ROUTING_MODES},
                 "retry_attempts": {"control": cfg.safety_ceiling, "candidate": MAX_DOCUMENT_RETRIES + 1},
                 "access_code_required": cfg.source == "live" or cfg.access_code_configured,
                 "prompt_cache_mode": cfg.prompt_cache_mode, "pricing": demo.prices.model_dump(mode="json"),
@@ -213,6 +217,8 @@ def create_app(config: Settings | None = None, client: ModelClient | None = None
         paid(demo, code)
         if not valid_mode(body.lever, body.mode):
             raise HTTPException(422, "Unknown lever or mode.")
+        if body.published_effort and (body.lever != "model_routing" or body.mode not in PROFILE_ROUTING_MODES):
+            raise HTTPException(422, "Published reasoning budgets apply only to direct and guided model routing.")
         if body.lever == COMBINED_LEVER:
             if not demo.settings.decision_deployment:
                 raise HTTPException(422, "Configure a Decision deployment to run the combined comparison.")
@@ -236,7 +242,20 @@ def create_app(config: Settings | None = None, client: ModelClient | None = None
                 if not probe.mode_ready(body.lever, body.mode):
                     raise HTTPException(503, "Luna readiness changed. No comparison started.")
                 idle(demo)
-        return {"run_id": demo.start(body.lever, body.mode, body.count, after_probe=probe.in_flight()).id}
+        if body.published_effort and demo.settings.source == "live":
+            model = demo.client
+            if not isinstance(model, LiveClient):
+                raise HTTPException(503, "Published reasoning budgets require a verifiable Foundry client.")
+            try:
+                for key in lane_keys(body.lever, body.mode)["candidate"]:
+                    await model.agent_version(model.budget_agents[key])
+            except ModelError as error:
+                raise HTTPException(503, f"Routing budget agents not verified. No comparison started. {error}") from None
+            paid(demo, code)  # Another presenter can start a run during the metadata reads.
+            if not probe.mode_ready(body.lever, body.mode):
+                raise HTTPException(503, "Luna readiness changed. No comparison started.")
+        return {"run_id": demo.start(body.lever, body.mode, body.count, after_probe=probe.in_flight(),
+                                     published_effort=body.published_effort).id}
 
     @api.post("/api/runs/{run_id}/stop-baseline")
     async def stop_baseline(request: Request, run_id: UUID, code: AccessHeader = None) -> dict[str, bool]:

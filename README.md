@@ -106,15 +106,15 @@ Combined comparison** and run the full batch.
 | Single attempt | You prefer human review to retrying. Hand off any first failure, including recoverable errors. |
 | Tight kill switch | Limiting spend matters more than recovery. Within the three-attempt maximum, stop after a failure on repeated evidence, the token budget or the spend cap. The paid attempt can cross the cap. |
 
-Direct dispatch and Guided pools default to an **adaptive answer profile**:
-Luna is asked to answer a routine lookup in one cited sentence; Sol is asked
-to give a short cited answer for each action in hard or uncertain requests.
-Both lanes receive the same complete policies and customer question. Only the
-routed lane adds writing guidance. The published reasoning settings, strict
-output schema, token ceiling and quality checks are unchanged.
-The history reports full per-input latency, including the classifier. A cheaper
-batch is not necessarily faster. To isolate model selection alone, set
-`ROUTING_ANSWER_PROFILE=model_only`.
+Direct dispatch and Guided pools default to **model selection only**: the
+frontier baseline and routed lane receive identical messages and complete policies.
+On the earlier adaptive profile, adding a separate writing instruction preserved
+100/100 passes per lane and reduced cost in all 20 live batches, but none ran
+faster. Direct averaged 3.116 → 4.014 s and guided 3.159 → 4.216 s per question.
+The history retains those results. For an isolated **published reasoning budget**
+pilot, [stage the candidate agents](docs/operator-guide.md#published-reasoning-budget-pilot)
+and choose that answer profile in Model routing. No baseline, model deployment or
+App Service setting changes. Only fresh paired results can establish a speedup.
 
 ## Example use cases
 

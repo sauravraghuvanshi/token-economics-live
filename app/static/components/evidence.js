@@ -113,7 +113,7 @@ function measured(lever, mode, run) {
     }
     case "model_routing": {
       const mix = modelMix(a);
-      const output = changed.some(row => row.lever_detail?.answer_guide)
+      const output = changed.some(row => row.lever_detail?.answer_profile)
         ? ` Billed output tokens (including reasoning): ${pair(num(c.tokens.completion), num(a.tokens.completion))}.` : "";
       const starts = mix.length ? `With the lever: ${modelNames(mix)}. ` : "";
       const dips = changed.filter(row => row.status !== "error" && !row.pass);

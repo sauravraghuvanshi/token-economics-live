@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .agents import ROUTING_BUDGETS, budget_key
 from .dataset import COMBINED_LEVER
 from .foundry import CallContext, Reply
 from .settings import FRONTIER_MODEL, ROOT, Settings
@@ -73,7 +74,8 @@ class FakeClient:
         return Reply(model, json.dumps(answer, ensure_ascii=False), self.samples[sample],
                      fixture_latency_ms=385 if small else (714 if sample == "read" else 1180),
                      routing_mode=routing["mode"] if kind == "router" and routing else None,
-                     reasoning_effort=body.get("extra_body", {}).get("reasoning", {}).get("effort"),
+                     reasoning_effort=(ROUTING_BUDGETS[budget_key(ctx.mode, small)][1] if ctx.published_effort
+                                       else body.get("extra_body", {}).get("reasoning", {}).get("effort")),
                      verbosity=body.get("extra_body", {}).get("text", {}).get("verbosity"))
 
     async def close(self) -> None:

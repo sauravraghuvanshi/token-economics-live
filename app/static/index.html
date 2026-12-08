@@ -60,6 +60,12 @@
             <span id="progress" class="measure" role="status"></span>
             <progress id="run-meter" value="0" aria-label="Comparison progress" hidden></progress>
           </div>
+          <label id="routing-profile-option" hidden>Answer profile
+            <select id="routing-profile" aria-describedby="mode-help">
+              <option value="default">Site default</option>
+              <option value="published_effort">Published reasoning budgets · pilot</option>
+            </select>
+          </label>
           <p id="mode-help" aria-live="polite" aria-atomic="true"><strong>When to use:</strong> <span id="mode-use"></span></p>
         </form>
       </div>

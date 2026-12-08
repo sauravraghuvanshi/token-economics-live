@@ -14,7 +14,7 @@ from statistics import median
 
 import httpx
 
-from app.agents import catalog
+from app.agents import ROUTING_BUDGETS, budget_key, catalog, lane_keys
 from app.dataset import DIRECT_ROUTING_MODE, WORKLOAD_VERSION, load_dataset
 from app.foundry import response_input
 from app.guards import save_json
@@ -40,6 +40,12 @@ ROUTING_MODES = (DIRECT_ROUTING_MODE, "foundry_router")
 ROUTING_CASES = DATA.requests["model_routing"][:5]
 
 
+class RoutingInterrupted(RuntimeError):
+    def __init__(self, message, rows):
+        super().__init__(message)
+        self.rows = rows
+
+
 def events(client, run_id):
     with client.stream("GET", f"/api/runs/{run_id}/events") as response:
         response.raise_for_status()
@@ -53,17 +59,26 @@ def events(client, run_id):
                 yield name, json.loads(line[6:])
 
 
-def start_run(client, lever, mode, count):
-    start = client.post("/api/runs", json={"lever": lever, "mode": mode, "count": count})
+def start_run(client, lever, mode, count, *, published_effort=False):
+    start = client.post("/api/runs", json={"lever": lever, "mode": mode, "count": count,
+                                          **({"published_effort": True} if published_effort else {})})
     start.raise_for_status()
     return start.json()["run_id"]
 
 
 def validate_run(client, lever, mode, count, source, check_stories, safety_checks, agents=None, safety_ceiling=6,
-                 *, support_small_model=SUPPORT_SMALL_MODEL, routing_config=None, run_id=None):
+                 *, support_small_model=SUPPORT_SMALL_MODEL, routing_config=None, run_id=None, routing_profile=None):
     begin = time.monotonic()
     run_id = run_id or start_run(client, lever, mode, count)
     stream = list(events(client, run_id))
+    if (routing_config is not None and stream and stream[-1][0] == "run_error" and stream[-1][1].get("fatal")
+            and all(b.get("run_id") == run_id for _, b in stream)):
+        receipts = [{"request_id": b["request_id"], "lane": b["lane"], "status": b["status"], "pass": b["pass"],
+                     "calls": [{k: c.get(k) for k in ("kind", "foundry_agent", "foundry_response_id", "response_model",
+                                                      "published_reasoning_effort", "reasoning_effort", "cost_usd",
+                                                      "raw_usage", "latency_ms", "error")} for c in b["calls"]]}
+                    for event, b in stream if event == "lane_result"]
+        raise RoutingInterrupted(stream[-1][1]["message"], receipts)
     if not stream or stream[0][0] != "run_started" or stream[-1][0] != "run_completed":
         raise RuntimeError("Foundry lane event stream did not complete.")
     if stream[0][1]["source"] != source:
@@ -268,17 +283,20 @@ def validate_run(client, lever, mode, count, source, check_stories, safety_check
     if safety_checks and count == 10 and source == "live" and elapsed >= 90:
         failures.append("Ten-request run exceeded the 90-second dry-run target.")
     if routing_config is not None:
-        failures.extend(routing_receipts(stream, rows, summary, signal, run_id, mode, routing_config))
+        failures.extend(routing_receipts(stream, rows, summary, signal, run_id, mode, routing_config,
+                                        routing_profile or routing_config["routing_answer_profile"]))
     return {"workload_version": stream[0][1].get("workload_version"), "source": source,
             "lever": lever, "mode": mode, "run_id": run_id, "count": count, "summary": summary,
             "elapsed_seconds": round(elapsed, 2), "signals": signal, "failures": failures,
             **({"prices_verified": stream[0][1].get("prices_verified") is True} if routing_config is not None else {})}
 
 
-def routing_receipts(stream, rows, summary, signals, run_id, mode, config):
+def routing_receipts(stream, rows, summary, signals, run_id, mode, config, profile):
     """Verify the actual five paired call chains, not the labels chosen by the router or the UI."""
     failures = []
     started = stream[0][1]
+    if summary.get("answer_profile") != profile:
+        failures.append("The run summary did not confirm the requested answer profile.")
     if (started.get("source"), started.get("lever"), started.get("mode"), started.get("count"),
         started.get("prices_verified")) != ("live", "model_routing", mode, len(ROUTING_CASES), True):
         failures.append("Missing live, price-verified receipt for the requested routing workload.")
@@ -339,18 +357,26 @@ def routing_receipts(stream, rows, summary, signals, run_id, mode, config):
             sent = answer.get("sent") or {}
             messages, _ = support_prompt(DATA.policies, case.text, started["started_at"], f"{run_id[:8]}-{case.id}",
                                          policies_first=False, explicit=False, key="")
-            if lane == "candidate":
+            if lane == "candidate" and profile == "adaptive":
                 messages.append({"role": "user", "content": ANSWER_GUIDES[tier]})
             if sent.get("input") != response_input(messages):
                 failures.append(f"{key}: incorrect full policy/question prompt or tier-specific answer guide.")
             signals[key].update(confirmed_model=model, answer_profile=detail.get("answer_profile"),
                                 answer_guide=detail.get("answer_guide"), returned_effort=answer.get("reasoning_effort"),
+                                published_effort=answer.get("published_reasoning_effort"),
+                                alias_verification_ms=answer.get("deployment_verification_ms"),
                                 returned_verbosity=answer.get("verbosity"))
             if "reasoning" in sent or "text" in sent:
                 failures.append(f"{key}: the request overrode the published agent's generation settings.")
             if lane == "candidate":
-                if detail.get("answer_profile") != "adaptive" or detail.get("answer_guide") != tier:
-                    failures.append(f"{key}: missing adaptive answer guide for the actual tier.")
+                if detail.get("answer_profile") != profile or detail.get("answer_guide") != (tier if profile == "adaptive" else None):
+                    failures.append(f"{key}: incorrect routing profile or answer guide for the actual tier.")
+                if profile == "published_effort":
+                    name, effort = ROUTING_BUDGETS[budget_key(mode, tier == "small")]
+                    if (answer.get("foundry_agent") != name or answer.get("reasoning_effort") != effort
+                            or answer.get("published_reasoning_effort") != effort
+                            or effort == "none" and answer["usage"]["reasoning"]):
+                        failures.append(f"{key}: missing confirmation of the published {effort} reasoning budget on {name}.")
                 if (calls[0].get("sent", {}).get("state") != case.text
                         or detail.get("classification_cost_usd") != calls[0]["cost_usd"]):
                     failures.append(f"{key}: expected one priced classification of the original question.")
@@ -416,17 +442,21 @@ def routing_summary(runs, rounds):
     return by_mode
 
 
-def routing_suite(client, config, rounds, output):
+def routing_suite(client, config, rounds, output, *, published_effort=False):
     count = len(ROUTING_CASES)
     tab = config["tabs"]["model_routing"]
     build = client.get("/static/build.json").raise_for_status().json().get("commit")
+    default_profile = config.get("routing_answer_profile")
+    profile = "published_effort" if published_effort else default_profile
+    expected_names = {m: [ROUTING_BUDGETS[k][0] for k in lane_keys("model_routing", m)["candidate"]] for m in ROUTING_MODES}
     if (not build or config["mode"] != "live" or config["support_small_model"] not in LUNA_MODELS
-            or config.get("routing_answer_profile") != "adaptive"
+            or default_profile not in {"model_only", "adaptive"}
+            or (published_effort and config.get("routing_budget_agents") != expected_names)
             or not set(ROUTING_MODES).issubset(tab["modes"]) or not tab["min"] <= count <= tab["max"]):
-        raise SystemExit("Require an identified adaptive live build with an approved Luna and both five-question routing modes.")
+        raise SystemExit("Require a compatible live build with an approved Luna, the requested profile and both routing modes.")
     identity = {"suite": "live-routing-latency-v1", "site": str(client.base_url), "commit": build, "source": "live",
                 "workload_version": config["workload_version"], "support_small_model": config["support_small_model"],
-                "routing_answer_profile": "adaptive", "rounds": rounds, "count": count}
+                "routing_answer_profile": profile, "rounds": rounds, "count": count}
     report = json.loads(output.read_text(encoding="utf-8")) if output.exists() else {**identity, "runs": []}
     if not isinstance(report, dict) or any(report.get(k) != v for k, v in identity.items()):
         raise SystemExit("Existing report is for a different build, site, workload or plan. Use a new --output.")
@@ -437,6 +467,8 @@ def routing_suite(client, config, rounds, output):
             or any(r["mode"] not in ROUTING_MODES or not 1 <= r["round"] <= rounds or r["count"] != count for r in runs)
             or any(r.get("comparison") != routing_comparison(r) for r in runs if r["state"] == "completed")):
         raise SystemExit("Duplicate or inconsistent samples in the existing report; it was not overwritten.")
+    if published_effort and any("partial_receipts" in row for row in runs):
+        raise SystemExit("A published-budget run stopped on a provider mismatch. Inspect the retained receipts before spending again.")
 
     def save():
         report["summary"] = routing_summary(runs, rounds)
@@ -455,15 +487,18 @@ def routing_suite(client, config, rounds, output):
             save()
         try:
             if row["run_id"] is None:
-                run_id = start_run(client, "model_routing", mode, count)
+                run_id = start_run(client, "model_routing", mode, count, published_effort=published_effort)
                 if not run_id or run_id in ids:
                     raise RuntimeError("Missing or repeated submission ID.")
                 row.update(run_id=run_id, state="submitted")
                 ids.append(run_id)
                 save()  # A disconnected stream can be re-read by ID without another paid POST.
-            result = validate_run(client, "model_routing", mode, count, "live", True, True,
-                                  tab["agents"][mode], support_small_model=config["support_small_model"],
-                                  routing_config=config, run_id=row["run_id"])
+            agents = tab["agents"][mode]
+            if published_effort:
+                agents = {**agents, "candidate": expected_names[mode]}
+            result = validate_run(client, "model_routing", mode, count, "live", True, True, agents,
+                                  support_small_model=config["support_small_model"], routing_config=config,
+                                  run_id=row["run_id"], routing_profile=profile)
             comparison = routing_comparison(result)
             row.update(**result, state="completed", comparison=comparison)
         except httpx.HTTPStatusError as error:
@@ -473,6 +508,14 @@ def routing_suite(client, config, rounds, output):
             elif row["run_id"] and status == 404:
                 row.update(state="incomplete", failures=["Run receipt expired; no replacement submitted."])
             report["stopped"] = f"Round {number} {mode}: HTTP {status}. No automatic retry."
+            if not row["run_id"] and error.response.headers.get("content-type", "").startswith("application/json"):
+                message = error.response.json().get("detail")
+                if isinstance(message, str):
+                    report["stopped"] += " " + message[:300]
+            break
+        except RoutingInterrupted as error:
+            row.update(state="incomplete", failures=[str(error)], partial_receipts=error.rows)
+            report["stopped"] = f"Round {number} {mode}, run {row['run_id']}: {error}"
             break
         except (httpx.RequestError, RuntimeError, ValueError, KeyError, TypeError, ArithmeticError) as error:
             if row["run_id"] and not isinstance(error, httpx.RequestError):
@@ -518,10 +561,14 @@ def main():
     parser.add_argument("--mode", help="Run just this mode.")
     parser.add_argument("--routing-latency", action="store_true",
                         help="Measure both live routing modes at five questions per run; resume with the same --output.")
+    parser.add_argument("--published-effort", action="store_true",
+                        help="Use the separately staged reasoning-budget agents for this routing benchmark only.")
     parser.add_argument("--output", type=Path)
     opts = parser.parse_args()
     if opts.rounds < 1:
         parser.error("--rounds must be at least one.")
+    if opts.published_effort and not opts.routing_latency:
+        parser.error("--published-effort requires --routing-latency.")
     if opts.routing_latency:
         if (opts.source != "live" or not opts.output or opts.code is not None or opts.mode or opts.max_counts
                 or opts.verify_replays or opts.fail_fast):
@@ -575,7 +622,7 @@ def main():
             if status["prices_verified"] is not True or model_family(receipt.get("model") or "") != family:
                 raise SystemExit("Live routing latency requires verified pricing and the configured Luna readiness receipt.")
             client.headers["X-Demo-Code"] = code
-            routing_suite(client, config, opts.rounds, opts.output)
+            routing_suite(client, config, opts.rounds, opts.output, published_effort=opts.published_effort)
             return
         expected_modes = {"default", "foundry_router", "decision_router", DIRECT_ROUTING_MODE, "small_all",
                           "fact_guarded", "naive", "guardrails", "no_retries", "tight"}

@@ -17,7 +17,7 @@ from app.usage import Usage
 from scripts import smoke_test as smoke
 
 
-def synthetic_stream(mode, family):
+def synthetic_stream(mode, family, profile):
     pricing = json.loads((Path(__file__).parent / "fixtures" / "pricing.json").read_text())
     pricing["verified_on"], pricing["router"]["verified"] = "2026-01-01", True
     prices = PriceBook.model_validate(pricing)
@@ -50,8 +50,13 @@ def synthetic_stream(mode, family):
                 calls.insert(0, decision)
                 guide = detail["tier"]
                 answer.update(reasoning_effort="medium", verbosity="medium")
-                answer["sent"]["input"] += response_input([{"role": "user", "content": smoke.ANSWER_GUIDES[guide]}])
-                detail.update(answer_profile="adaptive", answer_guide=guide, classification_cost_usd=decision["cost_usd"])
+                if profile == "adaptive":
+                    answer["sent"]["input"] += response_input([{"role": "user", "content": smoke.ANSWER_GUIDES[guide]}])
+                    detail["answer_guide"] = guide
+                if profile == "published_effort":
+                    name, effort = smoke.ROUTING_BUDGETS[smoke.budget_key(mode, small)]
+                    answer.update(foundry_agent=name, reasoning_effort=effort, published_reasoning_effort=effort)
+                detail.update(answer_profile=profile, classification_cost_usd=decision["cost_usd"])
                 if kind == "router":
                     answer["routing_mode"] = detail["router_mode"] = "cost" if small else "quality"
                     detail["routing_fee_usd"] = answer["calculation"][-1]["cost_usd"]
@@ -66,20 +71,24 @@ def synthetic_stream(mode, family):
         stream.append(("kpis", {"run_id": run_id}))
     rows = [r for event, r in stream if event == "lane_result"]
     summary = kpis(rows, lever="model_routing", mode=mode, baseline_stop_requested=False)
+    summary["answer_profile"] = profile
     stream.append(("run_completed", {"run_id": run_id, "summary": summary}))
-    return stream, {"pricing": pricing, "deployments": {"small": "test-luna"}, "support_small_model": family}
+    return stream, {"pricing": pricing, "deployments": {"small": "test-luna"}, "support_small_model": family,
+                    "routing_answer_profile": "adaptive" if profile == "adaptive" else "model_only"}
 
 
 @pytest.mark.parametrize("mode", smoke.ROUTING_MODES)
 @pytest.mark.parametrize("family", smoke.LUNA_MODELS)
-def test_validate_paired_receipts(monkeypatch, mode, family):
-    stream, config = synthetic_stream(mode, family)
+@pytest.mark.parametrize("profile", ["adaptive", "model_only", "published_effort"])
+def test_validate_paired_receipts(monkeypatch, mode, family, profile):
+    stream, config = synthetic_stream(mode, family, profile)
     monkeypatch.setattr(smoke, "events", lambda client, run_id: iter(stream))
 
     def measure():
         return smoke.validate_run(None, "model_routing", mode, 5, "live", True, True,
-                                  {"control": ["control"], "candidate": ["candidate"]},
-                                  support_small_model=family, routing_config=config, run_id=stream[0][1]["run_id"])
+                                  {"control": ["control"], "candidate": ["candidate", *(v[0] for v in smoke.ROUTING_BUDGETS.values())]},
+                                  support_small_model=family, routing_config=config, routing_profile=profile,
+                                  run_id=stream[0][1]["run_id"])
 
     good = measure()
     assert not good["failures"]
@@ -87,7 +96,8 @@ def test_validate_paired_receipts(monkeypatch, mode, family):
     first = next(r for event, r in stream if event == "lane_result" and r["lane"] == "candidate" and r["idx"] == 1)
     answer = first["calls"][-1]
     stream[0][1]["prices_verified"] = False
-    first["lever_detail"].pop("answer_guide")
+    first["lever_detail"]["answer_profile"] = "unexpected"
+    answer["reasoning_effort"] = "medium"
     answer["sent"]["reasoning"] = {"effort": "none"}
     answer["sent"]["input"] = []
     answer["response_model"] = "unverified-alias"
@@ -98,7 +108,9 @@ def test_validate_paired_receipts(monkeypatch, mode, family):
     bad = measure()
     assert smoke.routing_comparison(bad) is None
     issues = "\n".join(bad["failures"])
-    for expected in ("price-verified", "missing adaptive answer guide", "overrode", "full policy/question", f"expected {family}",
+    if profile == "published_effort":
+        assert "missing confirmation of the published" in issues
+    for expected in ("price-verified", "incorrect routing profile", "overrode", "full policy/question", f"expected {family}",
                      "raw usage", "full call chain", "did not accept every request", "cost per accepted"):
         assert expected in issues
 
@@ -190,10 +202,90 @@ def test_presenter_command_uses_viewer_cookie_and_code_only_after_readiness(monk
     monkeypatch.setattr(smoke.sys, "argv", ["smoke_test", "--base-url", site, "--routing-latency", "--rounds", "10",
                                             "--output", str(tmp_path / "synthetic.json")])
 
-    def suite(client, config, rounds, output):
+    def suite(client, config, rounds, output, *, published_effort):
+        assert not published_effort
         assert rounds == 10 and smoke.start_run(client, "model_routing", "direct_router", 5) == "test-authenticated-run"
 
     monkeypatch.setattr(smoke, "routing_suite", suite)
     smoke.main()
     assert sign_in.call_count == 1 and sign_in.call_args.args[1] == site
     assert code not in capsys.readouterr().out
+
+
+def test_staging_verifies_sources_and_never_writes_base_agents(monkeypatch):
+    from scripts import sync_agents
+
+    cfg = smoke.Settings(support_small_deployment="existing-luna")
+    sources = {spec.name: spec.definition() for key, spec in smoke.catalog(cfg).items() if key in smoke.ROUTING_BUDGETS}
+    definitions = dict(sources)
+    writes, reads = [], []
+
+    def respond(request):
+        if request.method == "GET":
+            name = request.url.path.rsplit("/", 1)[-1]
+            reads.append(name)
+            if name not in definitions:
+                return httpx.Response(404)
+            return httpx.Response(200, json={"name": name, "state": "enabled", "versions": {"latest": {
+                "status": "active", "version": "1", "definition": definitions[name]}}})
+        assert request.method == "POST" and request.url.path.endswith("/agents")
+        payload = json.loads(request.content)
+        assert set(sources).issubset(reads) and payload["name"] not in sources
+        writes.append(payload["name"])
+        definitions[payload["name"]] = payload["definition"]
+        return httpx.Response(201)
+
+    original = httpx.Client
+    credential = Mock()
+    credential.get_token.return_value.token = "fixture"
+    monkeypatch.setattr(sync_agents, "AzureCliCredential", lambda **kwargs: credential)
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: original(transport=httpx.MockTransport(respond), **kwargs))
+    args = ["sync_agents", "--routing-budgets", "--project-endpoint",
+            "https://fixture.services.ai.azure.com/api/projects/test", "--small-deployment", "existing-luna"]
+    monkeypatch.setattr(smoke.sys, "argv", args)
+    with pytest.raises(SystemExit, match="no active version"):
+        sync_agents.main()
+    assert not writes
+    args.append("--apply")
+    sync_agents.main()
+    sync_agents.main()
+    assert set(writes) == {name for name, _ in smoke.ROUTING_BUDGETS.values()} and len(writes) == 3
+    for key, (name, effort) in smoke.ROUTING_BUDGETS.items():
+        assert definitions[name] == {**sources[smoke.catalog(cfg)[key].name], "reasoning": {"effort": effort}}
+
+
+def test_interrupted_pilot_retains_charged_receipts_and_refuses_paid_resume(monkeypatch, tmp_path):
+    direct, guided = smoke.ROUTING_MODES
+    stream, config = synthetic_stream(direct, "gpt-6-luna", "published_effort")
+    rows = [event for event in stream if event[0] == "lane_result"][:2]
+    answer = rows[-1][1]["calls"][-1]
+    answer["reasoning_effort"] = "medium"
+    answer["error"] = "Foundry did not confirm the published reasoning effort 'none'."
+    rows[-1][1].update(status="error", **{"pass": False})
+    run_id = stream[0][1]["run_id"]
+    fatal = ("run_error", {"run_id": run_id, "fatal": True, "message": answer["error"]})
+    monkeypatch.setattr(smoke, "events", lambda client, run_id: iter([stream[0], *rows, fatal]))
+    config.update(mode="live", workload_version=smoke.WORKLOAD_VERSION,
+                  routing_budget_agents={m: [smoke.ROUTING_BUDGETS[k][0] for k in smoke.lane_keys("model_routing", m)["candidate"]]
+                                         for m in smoke.ROUTING_MODES},
+                  tabs={"model_routing": {"min": 5, "max": 10, "modes": [direct, guided], "agents": {direct: {}}}})
+    submitted = []
+
+    def respond(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"commit": "fixture"})
+        submitted.append(json.loads(request.content))
+        return httpx.Response(202, json={"run_id": run_id})
+
+    output = tmp_path / "pilot.json"
+    with httpx.Client(base_url="https://fixture.invalid", transport=httpx.MockTransport(respond)) as http:
+        with pytest.raises(SystemExit):
+            smoke.routing_suite(http, config, 2, output, published_effort=True)
+        with pytest.raises(SystemExit, match="provider mismatch"):
+            smoke.routing_suite(http, config, 2, output, published_effort=True)
+    assert submitted == [{"lever": "model_routing", "mode": direct, "count": 5, "published_effort": True}]
+    report = json.loads(output.read_text())
+    row, = report["runs"]
+    paid = row["partial_receipts"][-1]["calls"][-1]
+    assert row["state"] == "incomplete" and row["run_id"] == run_id and report["summary"][direct]["verified"] == 0
+    assert paid["raw_usage"] == answer["raw_usage"] and paid["cost_usd"] == answer["cost_usd"]

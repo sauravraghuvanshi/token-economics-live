@@ -321,6 +321,7 @@ export function inspect(row, lane, question, prefixCount, source, sourceLabel, r
     };
     addID("Agent version", call.foundry_agent_version);
     addID("Foundry response ID", call.foundry_response_id);
+    addID("Reasoning effort in published agent", call.published_reasoning_effort);
     addID("Reasoning effort reported", call.reasoning_effort);
     addID("Answer verbosity reported", call.verbosity);
     if (call.deployment_model) {

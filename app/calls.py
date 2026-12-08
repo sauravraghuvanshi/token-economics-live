@@ -5,7 +5,15 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any
 
-from .foundry import CallContext, LiveClient, ModelClient, ModelError, ModelMismatch, Reply, with_retry
+from .foundry import (
+    CallContext,
+    LiveClient,
+    ModelClient,
+    ModelError,
+    ModelMismatch,
+    Reply,
+    with_retry,
+)
 from .guards import SpendWindow
 from .pricing import Bill, PriceBook, usd
 from .settings import LUNA_VERSIONS, model_family
@@ -25,7 +33,8 @@ class CallSession:
     metric_spans: list[tuple[dict[str, Any], int, int]] = field(default_factory=list)
 
     async def invoke(self, kind: str, deployment: str, body: dict[str, Any],
-                     *, context: CallContext | None = None, expected_model: str | None = None) -> Reply:
+                     *, context: CallContext | None = None, expected_model: str | None = None,
+                     published_effort: str | None = None) -> Reply:
         if self.spend is not None:
             self.spend.check()
         start = time.time_ns()
@@ -98,6 +107,13 @@ class CallSession:
             self.calls[-1]["error"] = str(mismatch)
             self.calls[-1].pop("output", None)
             raise mismatch
+        if published_effort is not None:
+            self.calls[-1]["published_reasoning_effort"] = published_effort
+            if reply.reasoning_effort != published_effort or (published_effort == "none" and usage.reasoning > 0):
+                message = f"Foundry did not confirm the published reasoning effort '{published_effort}'."
+                self.calls[-1]["error"] = message
+                self.calls[-1].pop("output", None)
+                raise ModelError(message)
         controls = reply.sent if reply.sent is not None else body.get("extra_body", {})
         for field_name, key, reported, label in (("reasoning", "effort", reply.reasoning_effort, "reasoning effort"),
                                                  ("text", "verbosity", reply.verbosity, "answer verbosity")):

@@ -70,6 +70,7 @@ class Run:
     baseline_stop_requested: bool = False
     recorded_at: str | None = None
     recording_source: str | None = None
+    published_effort: bool = False
     started_clock: float = field(default_factory=time.monotonic)
     wake: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -127,8 +128,9 @@ class Demo:
                     requests["model_routing"][2], *self.data.invoices]
         return self.data.invoices if lever == "retry_killswitch" else self.data.requests[lever]
 
-    def start(self, lever: str, mode: str, count: int, *, after_probe: asyncio.Task[None] | None = None) -> Run:
-        run = Run(lever, mode, count, self.settings.source)
+    def start(self, lever: str, mode: str, count: int, *, after_probe: asyncio.Task[None] | None = None,
+              published_effort: bool = False) -> Run:
+        run = Run(lever, mode, count, self.settings.source, published_effort=published_effort)
         self.track(run)
         self.active_run_id = run.id
         self.active = asyncio.create_task(self.run(run, after_probe=after_probe))
@@ -182,7 +184,7 @@ class Demo:
     def measure(self, run: Run) -> dict[str, Any]:
         summary = kpis(run.results, lever=run.lever, mode=run.mode, baseline_stop_requested=run.baseline_stop_requested)
         if run.lever == "model_routing" and run.mode in PROFILE_ROUTING_MODES:
-            summary["answer_profile"] = self.settings.routing_answer_profile
+            summary["answer_profile"] = "published_effort" if run.published_effort else self.settings.routing_answer_profile
         return summary
 
     def write_demo_history(self, run: Run, summary: dict[str, Any]) -> None:
@@ -191,7 +193,8 @@ class Demo:
                 "run_id": run.id, "lever": run.lever, "mode": run.mode, "count": run.count,
                 "source": run.source, "results_source": run.source, "started_at": run.started_at,
                 "summary": summary, "workload_version": WORKLOAD_VERSION,
-                "benchmark": run_benchmark(self.benchmarks, run.lever, run.mode),
+                "benchmark": (self.benchmarks["model_routing"] + ":published-effort-v1" if run.published_effort
+                              else run_benchmark(self.benchmarks, run.lever, run.mode)),
                 "prices_verified": self.prices_verified, "earlier_policy": False,
                 "first_input_reads": first_input_reads(run.results),
             })
@@ -207,7 +210,8 @@ class Demo:
     async def lane(self, run: Run, row: Request | Invoice, index: int, lane: str,
                    combined_cache: ResponseCache | None) -> dict[str, Any]:
         started = time.monotonic()
-        calls = self.session(CallContext(run.lever, run.mode, lane, row.id, index))
+        calls = self.session(CallContext(run.lever, run.mode, lane, row.id, index,
+                                         published_effort=run.published_effort and lane == "candidate"))
         detail: dict[str, Any] = {}
         reasons: list[str] = []
         preview = ""
@@ -218,8 +222,10 @@ class Demo:
             status, reasons = "error", [str(error)]
             if isinstance(error, ModelMismatch):
                 run.model_error = str(error)
-                if run.source == "live":
+                if run.source == "live" and not calls.context.published_effort:
                     self.model_mismatches[error.expected] = str(error)
+            elif run.published_effort and isinstance(error, ModelError):
+                run.model_error = str(error)
         missing = [item for call in calls.calls for item in call.get("missing_prices", [])]
         if missing:
             self.missing.update(missing)
@@ -301,13 +307,16 @@ class Demo:
                         run.results.append(result)
                         run.emit("lane_result", result)
                 if run.model_error:
+                    if run.published_effort:
+                        run.summary = self.measure(run)
+                        self.write_demo_history(run, run.summary)
                     run.emit("run_error", {"message": f"{run.model_error} Stopped before the next input.", "fatal": True})
                     return
                 run.emit("kpis", self.measure(run))
             run.summary = {**self.measure(run), "elapsed_ms": round((time.monotonic() - run.started_clock) * 1000)}
             comparable = not run.baseline_stop_requested and not run.summary["prompt_cache_activity"]
             saved = False
-            if run.summary["complete"] and comparable:
+            if run.summary["complete"] and comparable and not run.published_effort:
                 final_event = {"event": "run_completed", "at_ms": run.summary["elapsed_ms"],
                                "data": {"run_id": run.id, "summary": run.summary, "saved_replay": True}}
                 try:
@@ -324,7 +333,7 @@ class Demo:
                     run.emit("run_error", {"message": "The run finished, but the recording could not be saved.",
                                            "fatal": False})
             self.write_demo_history(run, run.summary)
-            if comparable:
+            if comparable and not run.published_effort:
                 self.write_board(run)
             if run.source == "live":
                 completed({

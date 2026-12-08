@@ -7,7 +7,7 @@ from decimal import Decimal
 import httpx
 import pytest
 
-from app.agents import catalog
+from app.agents import budget_catalog, catalog
 from app.calls import CallSession
 from app.dataset import COMBINED_LEVER, COMBINED_MODE, DIRECT_ROUTING_MODE, load_dataset
 from app.fake import FIXTURES, FakeClient
@@ -244,12 +244,13 @@ async def test_combined_generation_preserves_named_agents_for_each_workload_and_
 @pytest.mark.parametrize(("family", "version", "bill"), [
     ("gpt-6-luna", "2026-09-22", "0.00100085"), ("gpt-5.6-luna", "2026-07-09", "0.0015217"),
 ])
-async def test_foundry_router_sends_preview_controls_and_verifies_paid_selection(tmp_path, family, version, bill):
+@pytest.mark.parametrize("pilot", [False, True])
+async def test_foundry_router_sends_preview_controls_and_verifies_paid_selection(tmp_path, family, version, bill, pilot):
     settings = Settings(azure_openai_base_url="https://example.openai.azure.com/openai/v1/",
                         foundry_endpoint="https://example.services.ai.azure.com",
                         foundry_project_endpoint="https://example.services.ai.azure.com/api/projects/example",
                         support_small_deployment="production-luna-slot", small_model_family=family)
-    spec = catalog(settings)["support-lever-router"]
+    spec = (budget_catalog if pilot else catalog)(settings)["support-lever-router"]
     baseline = catalog(settings)["support-baseline"]
     prices = PriceBook.load(FIXTURES / "pricing.json")
     spend = SpendWindow(tmp_path / "spend.json", Decimal("2"))
@@ -296,8 +297,7 @@ async def test_foundry_router_sends_preview_controls_and_verifies_paid_selection
             assert sent["routing_config"] == {"mode": mode, "models": ranking_pool[mode],
                                                "session_affinity": {"strategy": "none"}}
             if invalid is None:
-                assert sent["input"][:-1] == baseline_input
-                assert sent["input"][-1]["content"][0]["text"] == ANSWER_GUIDES["small" if mode == "cost" else "frontier"]
+                assert sent["input"] == baseline_input
         selection = {} if invalid == "no-mode" else {"model_router_details": {"mode": mode}}
         usage = {"input_tokens": 3600, "output_tokens": 120}
         if mode == "cost" and invalid is None:
@@ -306,7 +306,7 @@ async def test_foundry_router_sends_preview_controls_and_verifies_paid_selection
             "id": f"resp_{len(posted)}", "model": "gpt-4.1-mini-2025-04-14" if invalid == "outside-pool" else model,
             "status": "completed", "agent_reference": sent["agent_reference"],
             "usage": usage,
-            "reasoning": {"effort": "medium"},
+            "reasoning": {"effort": "low" if pilot and mode and invalid != "ignored-budget" else "medium"},
             "text": {"verbosity": "medium"},
             "model_selection_details": selection,
             "output": [{"type": "message", "role": "assistant", "content": [
@@ -320,7 +320,7 @@ async def test_foundry_router_sends_preview_controls_and_verifies_paid_selection
             control = CallSession(live, prices, CallContext("model_routing", "foundry_router", "control", "dynamic"),
                                   spend)
             await route(control, settings, "Policy corpus", question, "now", "ticket")
-            calls = CallSession(live, prices, CallContext("model_routing", "foundry_router", "candidate", "dynamic"),
+            calls = CallSession(live, prices, CallContext("model_routing", "foundry_router", "candidate", "dynamic", published_effort=pilot),
                                 spend)
             reply, detail = await route(calls, settings, "Policy corpus", question, "now", "ticket")
             assert reply.model == detail["answer_model"] == model
@@ -330,20 +330,24 @@ async def test_foundry_router_sends_preview_controls_and_verifies_paid_selection
             if mode == "cost":
                 assert calls.calls[1]["usage"]["cache_write"] == 3074
                 assert Decimal(calls.calls[1]["cost_usd"]) == Decimal(bill)
-        for invalid, message in (("no-mode", "did not confirm the cost routing pool"),
-                                 ("outside-pool", f"Expected {family}")):
-            calls = CallSession(live, prices, CallContext("model_routing", "foundry_router", "candidate", "dynamic"),
+        defects = [("no-mode", "did not confirm the cost routing pool"), ("outside-pool", f"Expected {family}")]
+        if pilot:
+            defects.append(("ignored-budget", "did not confirm the published reasoning effort 'low'"))
+        for invalid, message in defects:
+            calls = CallSession(live, prices, CallContext("model_routing", "foundry_router", "candidate", "dynamic", published_effort=pilot),
                                 spend)
             with pytest.raises(ModelError, match=message):
                 await route(calls, settings, "Policy corpus", next(iter(settings_by_question)), "now", "ticket")
             if invalid == "outside-pool":
                 assert "output" not in calls.calls[-1] and calls.calls[-1]["response_model"].startswith("gpt-4.1-mini")
+            if invalid == "ignored-budget":
+                assert "output" not in calls.calls[-1] and calls.calls[-1]["raw_usage"] and calls.calls[-1]["error"]
             assert [call["kind"] for call in calls.calls] == ["decision", "router"]
             assert [Decimal(value) for _, value in spend.entries[-2:]] == [
                 Decimal(call["cost_usd"]) for call in calls.calls
             ]
             assert calls.cost is not None and calls.cost > 0
-    assert len(posted) == 13
+    assert len(posted) == (15 if pilot else 13)
 
 
 async def test_mini_only_site_never_calls_mini_or_starts_a_luna_run(tmp_path, monkeypatch):
@@ -406,6 +410,42 @@ async def test_mini_only_site_never_calls_mini_or_starts_a_luna_run(tmp_path, mo
                 assert not modes[lever]
             assert attempted == before and not app.state.demo.registry
             assert (await api.get("/api/scoreboard")).status_code == 200
+
+
+async def test_unstaged_published_pilot_rejects_before_any_inference(tmp_path, monkeypatch):
+    from app.main import create_app
+
+    cfg = Settings(foundry_mode="live", data_dir=tmp_path, demo_access_code="fixture-code",
+                   foundry_endpoint="https://example.services.ai.azure.com",
+                   foundry_project_endpoint="https://example.services.ai.azure.com/api/projects/example",
+                   azure_openai_base_url="https://example.openai.azure.com/openai/v1/")
+    agents = {s.name: s for s in budget_catalog(cfg).values()}
+    reads = []
+
+    def respond(request):
+        assert request.method == "GET"
+        name = request.url.path.rsplit("/", 1)[-1]
+        reads.append(name)
+        spec = agents[name]
+        wrong = {**spec.definition(), "reasoning": {"effort": "medium"}}
+        return httpx.Response(200, json={"name": name, "state": "enabled", "versions": {"latest": {
+            "version": "2", "status": "active", "definition": wrong}}})
+
+    async with mock_foundry(cfg, respond) as live:
+        monkeypatch.setattr(StatusProbe, "refresh", lambda self: None)
+        app = create_app(cfg, live)
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver",
+        ) as api:
+            probe = app.state.probe
+            probe.deployments = dict.fromkeys(cfg.deployments.values(), "ok")
+            probe.agents = dict.fromkeys((s.name for s in catalog(cfg).values()), "ok")
+            probe.small_receipt = {"model": cfg.support_small_model}
+            body = {"lever": "model_routing", "mode": "foundry_router", "count": 5, "published_effort": True}
+            assert (await api.post("/api/runs", json=body)).status_code == 401 and not reads
+            rejected = await api.post("/api/runs", json=body, headers={"X-Demo-Code": "fixture-code"})
+            assert rejected.status_code == 503 and "No comparison started" in rejected.json()["detail"]
+            assert reads == ["tokecon-routing-router-low"] and not app.state.demo.registry and not app.state.demo.spend.entries
 
 
 async def test_readiness_rejects_a_router_still_returning_mini(tmp_path):
@@ -472,7 +512,7 @@ async def test_luna_readiness_requires_both_invoice_agents_to_return_luna(tmp_pa
     assert probe.small_receipt["model"] == f"{family}-{version}" and probe.small_receipt["case"] == "mr-01"
     assert probe.small_receipt["reported_model"] == "deployed-luna"
     assert probe.small_receipt["model_source"] == "foundry_project_deployment" and not probe.demo.missing
-    assert (probe.small_receipt["answer_profile"], probe.small_receipt["answer_guide"]) == ("adaptive", "small")
+    assert probe.small_receipt["answer_profile"] == "model_only" and "answer_guide" not in probe.small_receipt
     assert "reasoning_effort" not in probe.small_receipt
 
 
@@ -573,15 +613,17 @@ async def test_invoice_extraction_and_optional_reviewer_bill_and_require_luna(tm
     (None, "small", 0.98, "support-lever-luna", "gpt-6-luna-2026-09-22"),
     ("gpt-5.6-luna", "small", 0.98, "support-lever-luna", "gpt-5.6-luna-2026-07-09"),
 ])
+@pytest.mark.parametrize("pilot", [False, True])
 async def test_direct_routing_calls_decision_then_the_pinned_answer_agent(
-    deployment, tier, confidence, agent_key, selected_model,
+    deployment, tier, confidence, agent_key, selected_model, pilot,
 ):
     settings = Settings(azure_openai_base_url="https://example.openai.azure.com/openai/v1/",
                         foundry_endpoint="https://example.services.ai.azure.com",
                         foundry_project_endpoint="https://example.services.ai.azure.com/api/projects/example",
                         small_deployment="gpt-4.1-mini", support_small_deployment=deployment)
     agents = catalog(settings)
-    specs = iter((agents["support-baseline"], agents[agent_key]))
+    selected = (budget_catalog(settings) if pilot else agents)[agent_key]
+    specs = iter((agents["support-baseline"], selected))
     bodies = []
     steps = []
     question = "Can we move a service credit to another account?"
@@ -604,7 +646,7 @@ async def test_direct_routing_calls_decision_then_the_pinned_answer_agent(
         bodies.append(sent["input"])
         return httpx.Response(200, json={
             "id": f"resp_{len(bodies)}", "model": settings.frontier_deployment if len(bodies) == 1 else selected_model,
-            "status": "completed", "reasoning": {"effort": "medium"},
+            "status": "completed", "reasoning": {"effort": spec.reasoning_effort or "medium"},
             "text": {"verbosity": "medium"},
             "agent_reference": sent["agent_reference"], "usage": {"input_tokens": 2100, "output_tokens": 120},
         })
@@ -612,8 +654,9 @@ async def test_direct_routing_calls_decision_then_the_pinned_answer_agent(
     prices = PriceBook.load(FIXTURES / "pricing.json")
     async with mock_foundry(settings, respond) as live:
         live.versions.update({spec.name: "7" for spec in agents.values()})
+        live.versions[selected.name] = "7"
         for lane in ("control", "candidate"):
-            ctx = CallContext("model_routing", DIRECT_ROUTING_MODE, lane, "subject")
+            ctx = CallContext("model_routing", DIRECT_ROUTING_MODE, lane, "subject", published_effort=pilot and lane == "candidate")
             calls = CallSession(live, prices, ctx, None)
             if lane == "candidate":
                 if agent_key == "support-lever-luna" and selected_model.startswith("gpt-4.1-mini"):
@@ -629,8 +672,7 @@ async def test_direct_routing_calls_decision_then_the_pinned_answer_agent(
                 await route(calls, settings, "Full policy corpus", question, "now", "ticket")
 
     assert steps == ["answer", "decision", "answer"]
-    assert len(bodies[0]) == 2 and bodies[0] == bodies[1][:-1]
-    assert bodies[1][-1]["content"][0]["text"] == ANSWER_GUIDES["small" if agent_key == "support-lever-luna" else "frontier"]
+    assert len(bodies[0]) == 2 and bodies[0] == bodies[1]
     text = bodies[0][1]["content"][0]["text"]
     assert text.startswith("Received now") and text.endswith("Full policy corpus")
 

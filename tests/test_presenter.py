@@ -224,7 +224,7 @@ def test_adaptive_routing_preserves_old_measurements_without_ranking_them_as_new
     cfg = Settings(foundry_mode="live", data_dir=tmp_path)
     prices = PriceBook.load(cfg.pricing_path)
     old = benchmark_keys(cfg.model_copy(update={"routing_answer_profile": "model_only"}), prices)
-    new = benchmark_keys(cfg, prices)
+    new = benchmark_keys(cfg.model_copy(update={"routing_answer_profile": "adaptive"}), prices)
     for mode in (DIRECT_ROUTING_MODE, "foundry_router"):
         assert run_benchmark(old, "model_routing", mode) != run_benchmark(new, "model_routing", mode)
     for mode in ("decision_router", "small_all"):

@@ -327,7 +327,7 @@ challenges the site, complete the normal Microsoft sign-in in the browser.
 
 Each round runs **both** `direct_router` and `foundry_router` separately on
 the same five questions; mode order alternates. Each run pairs the default
-Sol baseline with adaptive routing (three Luna, two Sol), including Decision
+Sol baseline with the selected routing profile (three Luna, two Sol), including Decision
 time and cost. The report keeps every run ID, both acceptance counts, average
 call-chain milliseconds per question, and verified list-price USD per accepted
 answer. A candidate win on **both** requires two strict improvements, 5/5 in
@@ -340,6 +340,37 @@ limit, it prints the partial results and stops. After the budget recovers, use
 the **same command and report** for this build: no completed, failed or
 ambiguous paid run is replaced. Do not combine reports from different builds
 or present an unfinished suite as ten rounds of evidence.
+
+### Published reasoning budget pilot
+
+The earlier extra writing turn saved cost in all 20 live batches but lost on
+latency in all 20. The default is now `model_only` (identical messages). Do
+not rerun the old report to test a different configuration. To test a real
+reasoning budget without changing the app or the six production agents, run
+this from the repository on an authorized, Azure CLI signed-in workstation:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.sync_agents --routing-budgets --small-deployment tokecon-luna --project-endpoint 'https://ai-tokecon-q7yxpkuusfxba.services.ai.azure.com/api/projects/token-economics-live' --apply
+```
+
+This verifies the three original definitions before writing **only** the three
+pilot agents on the existing deployments. No new model capacity or permissions
+are requested. A version must read back the exact schema, ceiling and selected
+[reasoning effort](https://learn.microsoft.com/javascript/api/@azure/ai-projects/promptagentdefinition).
+After staging succeeds, choose **Published reasoning budgets · pilot** in the
+app, or use the presenter code in the normal hidden prompt:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.smoke_test --base-url https://app-tokecon-q7yxpkuusfxba.azurewebsites.net --routing-latency --published-effort --rounds 10 --output .data\routing-published-effort-live.json
+```
+
+The pilot must confirm `none` on the direct Luna response, `low` on direct Sol,
+and `low` on the separate router agent in both pools. No extra user turn,
+response cache or per-request reasoning override is used. If a budget is not
+honored, the run stops; paid receipts remain available. History shows the
+pilot label without replacing the default replay or promoting a pilot result.
+Returning to **Site default** requires no restart. If a budget window is full,
+resume this exact command later; don't replace losses.
 
 The app must return `ok` at `/healthz`. `/readyz` returns the Live workload
 version and the support and invoice model families after all required deployments,

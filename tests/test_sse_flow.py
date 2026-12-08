@@ -68,6 +68,27 @@ def by_lane(events, lane):
     return [result for name, result in events if name == "lane_result" and result["lane"] == lane]
 
 
+def test_published_pilot_is_gated_and_does_not_replace_baseline_evidence(api):
+    headers = {"X-Demo-Code": "fixture-code"}
+    body = {"lever": "model_routing", "mode": DIRECT_ROUTING_MODE, "count": 5, "published_effort": True}
+    assert api.post("/api/runs", json=body).status_code == 401
+    assert api.post("/api/runs", json={**body, "mode": "small_all"}, headers=headers).status_code == 422
+    normal = start(api, "model_routing", DIRECT_ROUTING_MODE, 5)
+    assert get_events(api, normal)[-1][1]["saved_replay"]
+    board = api.get("/api/scoreboard").json()
+    archive = api.app.state.demo.recordings.read("model_routing", DIRECT_ROUTING_MODE)
+    pilot = api.post("/api/runs", json=body, headers=headers).json()["run_id"]
+    events = get_events(api, pilot)
+    assert events[-1][1]["summary"]["answer_profile"] == "published_effort" and not events[-1][1]["saved_replay"]
+    assert [(r["calls"][-1]["published_reasoning_effort"], r["calls"][-1]["reasoning_effort"]) for r in by_lane(events, "candidate")] == [
+        ("none", "none"), ("none", "none"), ("low", "low"), ("none", "none"), ("low", "low")]
+    assert all("published_reasoning_effort" not in r["calls"][-1] for r in by_lane(events, "control"))
+    assert api.app.state.demo.recordings.read("model_routing", DIRECT_ROUTING_MODE) == archive
+    assert api.get("/api/scoreboard").json() == board
+    evidence = api.get("/api/demo").json()
+    assert evidence["history"][0]["run_id"] == pilot and evidence["benchmarks"][1]["result"]["run_id"] == normal
+
+
 @pytest.mark.parametrize(("lever", "mode"), MODES)
 def test_two_completed_runs_of_every_mode_and_replay(api, lever, mode):
     count = 6 if lever == "retry_killswitch" else 10

@@ -1,5 +1,6 @@
 from typing import Any
 
+from ..agents import ROUTING_BUDGETS, budget_key
 from ..calls import CallSession
 from ..dataset import DIRECT_ROUTING_MODE
 from ..foundry import ModelError, Reply
@@ -84,10 +85,12 @@ async def route(calls: CallSession, cfg: Settings, policies: str, text: str, tim
                 deployment, detail["tier"] = cfg.active_small_deployment, "small"
     fresh_input = mode in PROFILE_ROUTING_MODES
     controls = router_controls(cfg, router_mode) if router_mode else {}
-    guide = None
+    guide = effort = None
     if lane == "candidate" and fresh_input:
-        detail["answer_profile"] = cfg.routing_answer_profile
-        if cfg.routing_answer_profile == "adaptive":
+        detail["answer_profile"] = "published_effort" if calls.context.published_effort else cfg.routing_answer_profile
+        if calls.context.published_effort:
+            effort = ROUTING_BUDGETS[budget_key(mode, router_mode == "cost" or detail["tier"] == "small")][1]
+        elif cfg.routing_answer_profile == "adaptive":
             detail["answer_guide"] = "small" if router_mode == "cost" or detail["tier"] == "small" else "frontier"
             guide = ANSWER_GUIDES[detail["answer_guide"]]
     explicit_supported = kind == "chat" and (detail["tier"] == "small" or fresh_input or cache_key is not None)
@@ -95,7 +98,7 @@ async def route(calls: CallSession, cfg: Settings, policies: str, text: str, tim
                          kind=kind, policies_first=not fresh_input, cache_prompt=not fresh_input,
                          explicit_supported=explicit_supported,
                          router_model=router_pool(cfg, router_mode)[0] if router_mode else None,
-                         additional=controls, cache_key=cache_key, answer_guide=guide)
+                         additional=controls, cache_key=cache_key, answer_guide=guide, published_effort=effort)
     detail["answer_model"] = reply.effective_model
     if router_mode:
         confirm_router_selection(cfg, reply, router_mode)

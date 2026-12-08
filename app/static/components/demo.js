@@ -54,17 +54,18 @@ function outcome(root, lever, result, best, strategy, reason) {
   showLatencyTradeoff(root, lever, summary);
 }
 
-export function renderDemoExperiment(run, count, lever, mode, tabs, benchmark) {
+export function renderDemoExperiment(run, count, lever, mode, tabs, benchmark, pilot = false) {
   const root = $("demo-experiment");
   const lanes = el("p", null, "demo-compared");
   lanes.append("Without the lever → ", el("strong", "With the lever"));
   root.replaceChildren(lanes);
-  const strategy = modeName({ lever, mode }, tabs);
+  const strategy = modeName({ lever, mode }, tabs) + (pilot ? " · Published reasoning budgets" : "");
   if (!run.results) {
     if (benchmark?.result && benchmark.mode === mode && benchmark.count === count) {
       outcome(root, lever, benchmark.result, benchmark.best, strategy, benchmark.reason);
     } else {
-      root.append(el("p", "Run both lanes or replay the last recording to see the result.", "demo-note"));
+      root.append(el("p", pilot ? "Run both lanes to measure the pilot. The default replay is kept separate."
+        : "Run both lanes or replay the last recording to see the result.", "demo-note"));
     }
     return;
   }
@@ -153,7 +154,8 @@ export function renderDemoHistory(root, rows, tabs, lever) {
     const { control: c, candidate: a } = run.summary;
     const name = el("div", lever === "combined" ? "All applicable levers" : modeName(run, tabs));
     if (run.summary.answer_profile) {
-      name.append(el("small", run.summary.answer_profile === "adaptive" ? "Tier-specific answer guidance" : "Model selection only", "demo-note"));
+      const profiles = { adaptive: "Tier-specific answer guidance", model_only: "Model selection only", published_effort: "Published reasoning budgets · pilot" };
+      name.append(el("small", profiles[run.summary.answer_profile] || run.summary.answer_profile, "demo-note"));
     }
     if (run.earlier_policy) name.append(el("small", "Earlier invoice attempt policy", "warn"));
     else {

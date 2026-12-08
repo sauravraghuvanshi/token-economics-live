@@ -62,8 +62,10 @@ class StatusProbe:
                            "mode": mode, "case": request.id, "checked_at": now()}
                 if reply.deployment_model is not None:
                     receipt.update(reported_model=reply.model, model_source="foundry_project_deployment")
+                if detail.get("answer_profile"):
+                    receipt["answer_profile"] = detail["answer_profile"]
                 if detail.get("answer_guide"):
-                    receipt.update(answer_profile=detail["answer_profile"], answer_guide=detail["answer_guide"])
+                    receipt["answer_guide"] = detail["answer_guide"]
                 if reply.reasoning_effort:
                     receipt["reasoning_effort"] = reply.reasoning_effort
                 if reply.verbosity:

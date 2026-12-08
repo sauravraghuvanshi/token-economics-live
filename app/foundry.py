@@ -21,7 +21,7 @@ from azure.identity.aio import (
 )
 from openai import AsyncOpenAI
 
-from .agents import AgentSpec, active_version, catalog, lane_keys
+from .agents import AgentSpec, active_version, budget_catalog, catalog, lane_keys
 from .settings import Settings, valid_project_endpoint
 
 
@@ -33,6 +33,7 @@ class CallContext:
     request_id: str
     index: int = 0
     attempt: int = 0
+    published_effort: bool = False
 
 
 @dataclass(frozen=True)
@@ -193,6 +194,7 @@ class LiveClient:
         )
         self.project = settings.foundry_project_endpoint.rstrip("/")
         self.agents = catalog(settings)
+        self.budget_agents = budget_catalog(settings)
         self.versions: dict[str, str] = {}
 
     async def deployment_model(self, alias: str, *, project_call: bool) -> str:
@@ -271,7 +273,8 @@ class LiveClient:
             if ctx.lane in {"control", "candidate"} and schema != "invoice_review":
                 lever = "retry_killswitch" if schema == "invoice" else ctx.lever
                 keys = lane_keys(lever, ctx.mode)[ctx.lane]
-                matching = [self.agents[key] for key in keys if self.agents[key].deployment == deployment]
+                specs = self.budget_agents if ctx.published_effort else self.agents
+                matching = [specs[key] for key in keys if key in specs and specs[key].deployment == deployment]
                 if len(matching) != 1 or matching[0].schema != body.get("response_format"):
                     raise ModelError("There is no matching Foundry agent for this lane and model.")
                 if ctx.lever == "prompt_caching" and self.settings.prompt_cache_reasoning_effort == "low":
