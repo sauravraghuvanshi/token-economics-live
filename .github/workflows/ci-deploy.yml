@@ -29,7 +29,7 @@ jobs:
         run: az bicep build --file infra/main.bicep --outfile "$RUNNER_TEMP/tokecon-infra.json"
       - name: Check Luna cutover without Azure writes
         shell: pwsh
-        run: ./tests/activate-luna.tests.ps1
+        run: ./tests/activate-luna.tests.ps1 -Python python
       - name: Check Python and browser scripts
         shell: bash
         run: |
