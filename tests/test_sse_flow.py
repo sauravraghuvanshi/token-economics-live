@@ -269,7 +269,7 @@ def test_combined_stream_records_five_matched_runs_and_replays_without_calls(api
     assert result["signal"] == {"quality_holds": False, "keep": False}
 
 
-def test_access_single_active_resume_and_follow_up(api):
+def test_access_single_active_resume_and_follow_up(api, monkeypatch):
     assert api.get("/healthz").text == "ok"
     assert api.get("/api/status").json()["mode"] == "fake"
     assert api.get("/readyz").status_code == 503
@@ -277,10 +277,22 @@ def test_access_single_active_resume_and_follow_up(api):
     assert api.post("/api/runs", json=body).status_code == 401
     assert api.post("/api/cache/clear").status_code == 401
     assert api.post("/api/cache/ask", json={"question": "When?", "mode": "fact_guarded"}).status_code == 401
+    gate = asyncio.Event()
+    model = api.app.state.demo.client
+    invoke = model.invoke
+
+    async def hold(kind, deployment, payload, context):
+        await gate.wait()
+        return await invoke(kind, deployment, payload, context)
+
+    monkeypatch.setattr(model, "invoke", hold)
     active = start(api, **body)
-    second = api.post("/api/runs", json=body, headers={"X-Demo-Code": "fixture-code"})
-    assert second.status_code == 409
-    assert api.post(f"/api/runs/{active}/stop-baseline", headers={"X-Demo-Code": "fixture-code"}).status_code == 409
+    try:
+        second = api.post("/api/runs", json=body, headers={"X-Demo-Code": "fixture-code"})
+        assert second.status_code == 409
+        assert api.post(f"/api/runs/{active}/stop-baseline", headers={"X-Demo-Code": "fixture-code"}).status_code == 409
+    finally:
+        api.portal.call(gate.set)
     first = get_events(api, active)
     second = api.get(f"/api/runs/{active}/events", headers={"Last-Event-ID": "4"})
     assert decode(second.text) == first[4:]

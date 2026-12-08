@@ -195,6 +195,9 @@ def verify_fake_mode(page: Page, title: str, mode: str, count: int, code: str | 
     def candidate(request_id: str) -> Locator:
         return lane_receipt(page, request_id, "candidate")
 
+    if mode in {DIRECT_ROUTING_MODE, "foundry_router"}:
+        expect(page.locator("#readout strong")).to_have_text("Lower cost and latency")
+        expect(page.locator("#readout")).to_contain_text("ms choosing a tier")
     if mode == "default":
         expect(candidate("pc-01").get_by_text(re.compile(r"\d written"))).to_be_visible()
         expect(candidate("pc-02").get_by_text(re.compile(r"\d cached"))).to_be_visible()

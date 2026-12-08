@@ -15,11 +15,11 @@ from .foundry import CallContext, ModelClient, ModelError, ModelMismatch
 from .grading import grade, parse_answer
 from .guards import SpendLimit, SpendWindow
 from .kpis import kpis
-from .levers.model_routing import route
+from .levers.model_routing import PROFILE_ROUTING_MODES, route
 from .levers.prompt_caching import answer
 from .levers.response_cache import ResponseCache
 from .levers.retry_killswitch import document
-from .presenter import benchmark_keys, first_input_reads
+from .presenter import benchmark_keys, first_input_reads, run_benchmark
 from .pricing import PriceBook, usd
 from .recordings import Recordings
 from .settings import Settings
@@ -180,7 +180,10 @@ class Demo:
                                    "fatal": False})
 
     def measure(self, run: Run) -> dict[str, Any]:
-        return kpis(run.results, lever=run.lever, mode=run.mode, baseline_stop_requested=run.baseline_stop_requested)
+        summary = kpis(run.results, lever=run.lever, mode=run.mode, baseline_stop_requested=run.baseline_stop_requested)
+        if run.lever == "model_routing" and run.mode in PROFILE_ROUTING_MODES:
+            summary["answer_profile"] = self.settings.routing_answer_profile
+        return summary
 
     def write_demo_history(self, run: Run, summary: dict[str, Any]) -> None:
         try:
@@ -188,7 +191,7 @@ class Demo:
                 "run_id": run.id, "lever": run.lever, "mode": run.mode, "count": run.count,
                 "source": run.source, "results_source": run.source, "started_at": run.started_at,
                 "summary": summary, "workload_version": WORKLOAD_VERSION,
-                "benchmark": self.benchmarks[run.lever],
+                "benchmark": run_benchmark(self.benchmarks, run.lever, run.mode),
                 "prices_verified": self.prices_verified, "earlier_policy": False,
                 "first_input_reads": first_input_reads(run.results),
             })
@@ -311,7 +314,7 @@ class Demo:
                     self.recordings.save({
                         "schema": 1, "workload_version": WORKLOAD_VERSION, "lever": run.lever,
                         "mode": run.mode, "count": run.count,
-                        "benchmark": self.benchmarks[run.lever],
+                        "benchmark": run_benchmark(self.benchmarks, run.lever, run.mode),
                         "source": run.source, "started_at": run.started_at, "summary": run.summary,
                         "events": [*run.events, final_event],
                     })

@@ -8,6 +8,7 @@ from statistics import median
 from typing import Any
 
 from .dataset import COMBINED_LEVER, COMBINED_MODE, DIRECT_ROUTING_MODE, WORKLOAD_VERSION
+from .levers.model_routing import PROFILE_ROUTING_MODES
 from .pricing import PriceBook
 from .prompts import ROLE_INSTRUCTIONS
 from .recordings import Recordings
@@ -50,7 +51,13 @@ def benchmark_keys(cfg: Settings, prices: PriceBook) -> dict[str, str]:
         **dict.fromkeys(BENCHMARK_MODES, common),
         "prompt_caching": f"{common}:reasoning-low" if cfg.prompt_cache_reasoning_effort == "low" else common,
         "model_routing": routing, "retry_killswitch": invoices, COMBINED_LEVER: invoices,
+        **({f"model_routing/{mode}": f"{routing}:adaptive-answers-v1" for mode in PROFILE_ROUTING_MODES}
+           if cfg.routing_answer_profile == "adaptive" else {}),
     }
+
+
+def run_benchmark(signatures: dict[str, str], lever: str, mode: str) -> str:
+    return signatures.get(f"{lever}/{mode}", signatures[lever])
 
 
 def first_input_reads(results: list[dict[str, Any]]) -> list[bool]:
@@ -134,7 +141,8 @@ def evidence(recordings: Recordings, tabs: dict[str, dict[str, Any]], signatures
     live = cfg.source == "live"
     if live:
         history = [r for r in history if r["source"] == r["results_source"] == "live"]
-    current = [r for r in history if (signature := signatures.get(r["lever"])) and r.get("benchmark") == signature
+    current = [r for r in history if r["lever"] in signatures
+               and r.get("benchmark") == run_benchmark(signatures, r["lever"], r["mode"])
                and r["source"] == own_source]
     modes = {} if live else {key: tuple(tab["modes"]) for key, tab in tabs.items()}
     modes[COMBINED_LEVER] = (COMBINED_MODE,)

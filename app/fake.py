@@ -72,7 +72,9 @@ class FakeClient:
             sample = "small" if small else "uncached"
         return Reply(model, json.dumps(answer, ensure_ascii=False), self.samples[sample],
                      fixture_latency_ms=385 if small else (714 if sample == "read" else 1180),
-                     routing_mode=routing["mode"] if kind == "router" and routing else None)
+                     routing_mode=routing["mode"] if kind == "router" and routing else None,
+                     reasoning_effort=body.get("extra_body", {}).get("reasoning", {}).get("effort"),
+                     verbosity=body.get("extra_body", {}).get("text", {}).get("verbosity"))
 
     async def close(self) -> None:
         pass

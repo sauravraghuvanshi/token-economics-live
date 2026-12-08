@@ -2,7 +2,7 @@ import json
 from uuid import uuid4
 
 from app.dataset import COMBINED_LEVER, COMBINED_MODE, DIRECT_ROUTING_MODE, WORKLOAD_VERSION
-from app.presenter import benchmark_keys, evidence, lever_benchmark, representative
+from app.presenter import benchmark_keys, evidence, lever_benchmark, representative, run_benchmark
 from app.pricing import PriceBook
 from app.recordings import Recordings
 from app.runs import TABS
@@ -174,7 +174,7 @@ def test_low_reasoning_restarts_only_the_prompt_caching_benchmark(tmp_path):
     new_cache = {**measurement(2), **base, "started_at": "2026-12-07T10:01:00Z",
                  "benchmark": signatures["prompt_caching"]}
     routing = {**measurement(3), **base, "lever": "model_routing", "mode": DIRECT_ROUTING_MODE,
-               "benchmark": old["model_routing"]}
+               "benchmark": run_benchmark(old, "model_routing", DIRECT_ROUTING_MODE)}
     for row in (old_cache, new_cache, routing):
         store.add_demo_run(row)
 
@@ -212,9 +212,27 @@ def test_luna_cutover_preserves_history_and_nonrouting_headlines(tmp_path):
     assert store.read(COMBINED_LEVER, COMBINED_MODE) == combined
 
     luna = {**mini, "run_id": "luna", "started_at": "2026-12-07T10:01:00Z",
-            "benchmark": signatures["model_routing"]}
+            "benchmark": run_benchmark(signatures, "model_routing", DIRECT_ROUTING_MODE)}
     store.add_demo_run(luna)
     rerun = evidence(store, TABS, signatures, 16)
     routed = rerun["benchmarks"][1]
     assert (routed["result"], routed["samples"]) == (luna, 1)
     assert rerun["history"] == [luna, mini, prompt]
+
+
+def test_adaptive_routing_preserves_old_measurements_without_ranking_them_as_new(tmp_path):
+    cfg = Settings(foundry_mode="live", data_dir=tmp_path)
+    prices = PriceBook.load(cfg.pricing_path)
+    old = benchmark_keys(cfg.model_copy(update={"routing_answer_profile": "model_only"}), prices)
+    new = benchmark_keys(cfg, prices)
+    for mode in (DIRECT_ROUTING_MODE, "foundry_router"):
+        assert run_benchmark(old, "model_routing", mode) != run_benchmark(new, "model_routing", mode)
+    for mode in ("decision_router", "small_all"):
+        assert run_benchmark(old, "model_routing", mode) == run_benchmark(new, "model_routing", mode)
+    assert old[COMBINED_LEVER] == new[COMBINED_LEVER]
+    store = Recordings(cfg)
+    prior = {**measurement(1), "lever": "model_routing", "mode": DIRECT_ROUTING_MODE,
+             "started_at": "2026-12-08T10:00:00Z", "benchmark": old["model_routing"]}
+    store.add_demo_run(prior)
+    after = evidence(store, TABS, new, 16)
+    assert after["history"] == [prior] and after["benchmarks"][1]["result"] is None

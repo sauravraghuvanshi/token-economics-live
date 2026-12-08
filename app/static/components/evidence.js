@@ -87,6 +87,19 @@ const select = (rows, predicate) => rows.filter(row => predicate(row.lever_detai
 const examples = rows => rows.length ? ` (${rows.map(row => row.request_id).join(", ")})` : "";
 const inputCache = (c, a) => ` Input-cache reads: ${pair(num(c.tokens.cached), num(a.tokens.cached))}; writes: ${pair(num(c.tokens.cache_write), num(a.tokens.cache_write))}.`;
 
+function routingTime(rows) {
+  const stages = rows.map(row => {
+    const [decision, answer] = row.calls || [];
+    if (row.status !== "ok" || row.calls?.length !== 2 || decision?.kind !== "decision"
+        || !["chat", "router"].includes(answer?.kind) || !Number.isFinite(decision.latency_ms)
+        || !Number.isFinite(answer.latency_ms)) return null;
+    return [decision.latency_ms, answer.latency_ms];
+  });
+  if (!stages.length || stages.includes(null)) return "";
+  const mean = i => stages.reduce((sum, stage) => sum + stage[i], 0) / stages.length;
+  return ` Per routed input: ${num(Math.round(mean(0)))} ms choosing a tier + ${latency(Math.round(mean(1)))} answering (including verification).`;
+}
+
 function measured(lever, mode, run) {
   const changed = run.results.filter(row => row.lane === "candidate");
   const { control: c, candidate: a } = run.kpis;
@@ -107,12 +120,12 @@ function measured(lever, mode, run) {
         const classified = select(changed, d => d.confidence != null);
         const escalated = select(classified, d => d.decision_tier === "small" && d.tier === "frontier");
         return `${starts}${plural(classified.length, "recorded decision")}; ${plural(escalated.length, "small recommendation")} sent to frontier.`
-          + (mode === "direct_router" ? ` Answers were sent directly to the selected agents.${inputCache(c, a)}` : "");
+          + (mode === "direct_router" ? ` Answers were sent directly to the selected agents.${routingTime(changed)}${inputCache(c, a)}` : "");
       }
       const fees = select(changed, d => d.routing_fee_usd != null);
       const pools = select(changed, d => d.router_mode === "quality");
       return `${starts}${plural(pools.length, "request")} used the quality pool; ${plural(fees.length, "request")} reported a routing fee.`
-        + inputCache(c, a);
+        + routingTime(changed) + inputCache(c, a);
     }
     case "response_cache": {
       const hits = select(changed, d => d.cache_action === "hit");
@@ -135,7 +148,7 @@ function measured(lever, mode, run) {
   }
 }
 
-function take(run) {
+function take(lever, run) {
   const d = run.kpis;
   if (run.error) return ["Run stopped", run.error, "miss"];
   if (!run.results?.length && !run.done) return run.results
@@ -164,6 +177,13 @@ function take(run) {
     return ["No cost verdict", `${quality}. ${zeroPasses ? "At least one lane had no passes." : "There is no comparable baseline unit cost."}`, "warn"];
   }
   const cost = change === 0 ? "Unit cost unchanged at displayed precision" : `Unit cost ${comparison(change)}`;
+  if (lever === "model_routing" && accepted >= 0 && change < 0 && d.control.avg_latency_ms > 0
+      && d.candidate.avg_latency_ms != null) {
+    const faster = d.candidate.avg_latency_ms < d.control.avg_latency_ms;
+    return [faster ? "Lower cost and latency" : "Lower cost, not faster",
+      `${cost}; ${quality.toLowerCase()}. Average full-response latency: ${latencyComparison(d.control, d.candidate)}.`,
+      faster ? "pass" : "warn"];
+  }
   return accepted < 0 ? ["Quality fell", `${cost}; ${quality}.`, "miss"]
     : change < 0 ? ["Worth keeping in this run", `${cost}; ${quality.toLowerCase()}.`, "pass"]
       : ["No unit-cost improvement", `${cost}. ${quality}.`, "warn"];
@@ -171,7 +191,7 @@ function take(run) {
 
 export function readout(lever, mode, run) {
   const root = $("readout");
-  const [label, body, tone] = take(run);
+  const [label, body, tone] = take(lever, run);
   const evidence = run.done && !run.error && run.kpis && run.results?.length
     ? measured(lever, mode, run) : "";
   const text = `${body}${evidence ? ` ${evidence}` : ""}`;

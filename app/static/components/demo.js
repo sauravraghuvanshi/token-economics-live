@@ -152,6 +152,9 @@ export function renderDemoHistory(root, rows, tabs, lever) {
     const tr = el("tr");
     const { control: c, candidate: a } = run.summary;
     const name = el("div", lever === "combined" ? "All applicable levers" : modeName(run, tabs));
+    if (run.summary.answer_profile) {
+      name.append(el("small", run.summary.answer_profile === "adaptive" ? "Adaptive answer profile" : "Model selection only", "demo-note"));
+    }
     if (run.earlier_policy) name.append(el("small", "Earlier invoice attempt policy", "warn"));
     else {
       const message = verdict(run);

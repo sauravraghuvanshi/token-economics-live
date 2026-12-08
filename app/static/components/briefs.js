@@ -54,17 +54,17 @@ export const experiments = {
   direct_router: {
     when: "Choose this for fresh inputs: the ticket comes before the policies. Decision sends confident routine questions straight to the small model and the rest to the frontier model, without a second router.",
     change: "Classify once, then call the selected Foundry agent directly: the small model for confident routine requests, GPT-6.1 Sol for hard or uncertain ones. There is no second model-router step.",
-    watch: "Inspect both the Decision and answer calls. Compare their full elapsed time and check zero input-cache reads and writes.",
+    watch: "Compare choosing time with answer time. Inspect the returned model and reasoning effort; a cheaper model is not automatically faster.",
     steps: [
       "Send only the question to Decision. Choose the small model only when the recommendation meets the confidence threshold.",
       "Call the selected version-pinned agent directly with the full policies. Put unique ticket text first in both lanes and disable input caching where the model supports it.",
-      "Include classification and answer time and cost. Withhold the verdict if either lane reports input-cache reads or writes.",
+      "Include classification and answer time and cost. Check the answer profile in Inspect. Withhold the verdict if either lane reports input-cache reads or writes.",
     ],
   },
   foundry_router: {
     when: "Choose this to test Foundry’s model pools on fresh inputs. Decision picks the low-cost pool for confident routine questions and the quality pool otherwise. Include the router fee and any cache writes.",
     change: "Classify the question, then use Foundry Model Router to send confident routine cases to the small model and hard or uncertain cases to GPT-6.1 Sol.",
-    watch: "Check for zero cache reads in both lanes. The router can still write to cache; those charges count against routing.",
+    watch: "Compare the time spent choosing and answering. Check for zero cache reads; the router can still write to cache, and those charges count.",
     steps: [
       "Keep the full policies and grading rules. Put the unique ticket and question before the shared policies. Disable prompt caching only on the direct baseline, where supported.",
       "Use the classifier on question text alone. Confident routine cases get the low-cost pool; hard or uncertain cases keep the baseline model in the quality pool.",

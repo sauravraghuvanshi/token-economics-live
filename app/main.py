@@ -200,6 +200,7 @@ def create_app(config: Settings | None = None, client: ModelClient | None = None
                 "deployments": cfg.deployments, "support_small_model": cfg.support_small_model,
                 "allowed_small_models": LUNA_MODELS,
                 "invoice_model": cfg.support_small_model,
+                "routing_answer_profile": cfg.routing_answer_profile,
                 "retry_attempts": {"control": cfg.safety_ceiling, "candidate": MAX_DOCUMENT_RETRIES + 1},
                 "access_code_required": cfg.source == "live" or cfg.access_code_configured,
                 "prompt_cache_mode": cfg.prompt_cache_mode, "pricing": demo.prices.model_dump(mode="json"),

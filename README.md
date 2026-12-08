@@ -106,6 +106,15 @@ Combined comparison** and run the full batch.
 | Single attempt | You prefer human review to retrying. Hand off any first failure, including recoverable errors. |
 | Tight kill switch | Limiting spend matters more than recovery. Within the three-attempt maximum, stop after a failure on repeated evidence, the token budget or the spend cap. The paid attempt can cross the cap. |
 
+Direct dispatch and Guided pools default to an **adaptive answer profile**:
+Luna answers routine questions without a reasoning budget; Sol uses low
+reasoning on hard or uncertain questions. Both routed tiers request low
+verbosity. The frontier-only baseline retains its usual defaults. Both lanes
+keep the same full prompt, output schema, token ceiling and quality checks.
+The history reports full per-input latency, including the classifier. A cheaper
+batch is not necessarily faster. To isolate model selection alone, set
+`ROUTING_ANSWER_PROFILE=model_only`.
+
 ## Example use cases
 
 | Experiment | Without the lever | With the lever | What to watch |

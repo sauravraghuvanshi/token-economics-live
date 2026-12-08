@@ -315,6 +315,32 @@ budget recovers. To exercise the same checks without inference, use the local
 Fake server with `--source fake --latency-rounds 10` and a separate report.
 Fake timings are fixtures, not Azure latency evidence.
 
+For the **two routing strategies only**, run this paid check from an authorized
+operator workstation. It uses `DEMO_ACCESS_CODE` from the process environment
+or a hidden terminal prompt (never a command argument). If the viewer gate
+challenges the site, complete the normal Microsoft sign-in in the browser.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.smoke_test --base-url $url --routing-latency --rounds 10 `
+    --output .data\routing-latency-live.json
+```
+
+Each round runs **both** `direct_router` and `foundry_router` separately on
+the same five questions; mode order alternates. Each run pairs the default
+Sol baseline with adaptive routing (three Luna, two Sol), including Decision
+time and cost. The report keeps every run ID, both acceptance counts, average
+call-chain milliseconds per question, and verified list-price USD per accepted
+answer. A candidate win on **both** requires two strict improvements, 5/5 in
+both lanes, confirmed model/profile receipts and no cache reuse. Only billed
+guided-router candidate writes are allowed. The summary counts baseline wins
+and ties too; a cheaper but slower run is not a joint win.
+
+The command exits nonzero on any missed target or unfinished plan. On a spend
+limit, it prints the partial results and stops. After the budget recovers, use
+the **same command and report** for this build: no completed, failed or
+ambiguous paid run is replaced. Do not combine reports from different builds
+or present an unfinished suite as ten rounds of evidence.
+
 The app must return `ok` at `/healthz`. `/readyz` returns the Live workload
 version and the support and invoice model families after all required deployments,
 six agents, and pricing are ready. Startup probes exercise

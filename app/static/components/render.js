@@ -309,6 +309,9 @@ export function inspect(row, lane, question, prefixCount, source, sourceLabel, r
     if (agent) article.append(agent);
     if (call.deployment && call.latency_ms != null) {
       article.append(el("p", `Call latency: ${latency(call.latency_ms)}`, "muted"));
+      if (call.deployment_verification_ms != null) {
+        article.append(el("p", `Includes ${latency(call.deployment_verification_ms)} verifying the deployment alias.`, "muted"));
+      }
     }
     const addID = (label, value) => {
       if (!value) return;
@@ -318,6 +321,8 @@ export function inspect(row, lane, question, prefixCount, source, sourceLabel, r
     };
     addID("Agent version", call.foundry_agent_version);
     addID("Foundry response ID", call.foundry_response_id);
+    addID("Reasoning effort reported", call.reasoning_effort);
+    addID("Answer verbosity reported", call.verbosity);
     if (call.deployment_model) {
       addID("Model field returned by Foundry (deployment alias)", call.response_model);
       addID("Model and version verified from the Foundry deployment", call.deployment_model);

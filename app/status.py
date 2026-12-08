@@ -13,7 +13,7 @@ from .dataset import COMBINED_LEVER, COMBINED_MODE, DIRECT_ROUTING_MODE
 from .foundry import CallContext, LiveClient, ModelError
 from .grading import grade, parse_answer
 from .guards import SpendLimit
-from .levers.model_routing import confirm_router_selection, route, router_controls
+from .levers.model_routing import answer_controls, confirm_router_selection, route, router_controls
 from .levers.retry_killswitch import EXTRACTOR, REVIEW_SCHEMA, Extraction
 from .prompts import ANSWER_SCHEMA, EXTRACT_SCHEMA
 from .runs import TABS, Demo, now
@@ -28,6 +28,7 @@ class StatusProbe:
         self.deployments: dict[str, str] = {}
         self.agents: dict[str, str] = {}
         self.small_receipt: dict[str, str] | None = None
+        self.small_probe_timing_ms: dict[str, int] | None = None
         self.detail = problem or "Checking Foundry deployments."
         self.task: asyncio.Task[None] | None = None
 
@@ -44,9 +45,10 @@ class StatusProbe:
     async def check(self) -> None:
         cfg = self.demo.settings
         receipt: dict[str, str] | None = None
+        timing: dict[str, int] | None = None
 
         async def small_probe(name: str) -> tuple[str, str, str]:
-            nonlocal receipt
+            nonlocal receipt, timing
             request = self.demo.data.requests["model_routing"][0]
             mode = DIRECT_ROUTING_MODE if cfg.decision_deployment else "small_all"
             calls = self.demo.session(CallContext("model_routing", mode, "candidate", request.id))
@@ -60,6 +62,11 @@ class StatusProbe:
                            "mode": mode, "case": request.id, "checked_at": now()}
                 if reply.deployment_model is not None:
                     receipt.update(reported_model=reply.model, model_source="foundry_project_deployment")
+                if detail.get("answer_profile") == "adaptive" and reply.reasoning_effort and reply.verbosity:
+                    receipt.update(answer_profile="adaptive", reasoning_effort=reply.reasoning_effort, verbosity=reply.verbosity)
+                timing = {stage: sum(c["latency_ms"] for c in calls.calls if c["kind"] == kind)
+                          for stage, kind in (("decision", "decision"), ("answer", "chat"))}
+                timing["total"] = timing["decision"] + timing["answer"]
                 return (name, "ok", "")
             except (ModelError, SpendLimit) as error:
                 return (name, "error", f"Luna not verified: {error}")
@@ -94,7 +101,7 @@ class StatusProbe:
                 body = {"messages": [{"role": "user", "content": 'Return "OK", no policy IDs and decision "inform".'}],
                         "response_format": ANSWER_SCHEMA}
                 if role == "router":
-                    body["extra_body"] = router_controls(cfg, "cost")
+                    body["extra_body"] = {**router_controls(cfg, "cost"), **answer_controls(cfg, small=True)}
             else:
                 body = {"messages": [{"role": "user", "content": "Reply OK."}], "max_completion_tokens": 16}
             try:
@@ -144,6 +151,7 @@ class StatusProbe:
         results = await asyncio.gather(*deployment_checks, *agent_checks)
         self.checked = time.monotonic()
         self.small_receipt = receipt
+        self.small_probe_timing_ms = timing
         self.deployments = {name: status for name, status, _ in results[:len(deployment_checks)]}
         self.agents = {name: status for name, status, _ in results[len(deployment_checks):]}
         if receipt and all(status == "ok" for _, status, _ in results):
@@ -201,6 +209,7 @@ class StatusProbe:
             "mode": mode, "foundry": "ok" if self.foundry_ok else "error", "detail": detail,
             "ready_modes": {key: [m for m in options if self.mode_ready(key, m)] for key, options in modes.items()},
             "allowed_small_models": LUNA_MODELS, "small_model_receipt": self.small_receipt,
+            "small_model_probe_timing_ms": self.small_probe_timing_ms,
             "deployments": self.deployments,
             "agents": self.agents,
             "prices_verified": self.demo.prices_verified, "verified_on": self.demo.prices.verified_on,

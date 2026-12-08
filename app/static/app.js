@@ -209,6 +209,9 @@ function brief() {
       text += ` Baseline ceiling: ${state.config.retry_attempts.control} attempts per invoice.`;
     }
     if (lane === "candidate" && state.lever === "model_routing" && !replayView() && current().source !== "replay") {
+      if (["direct_router", "foundry_router"].includes(mode) && state.config.routing_answer_profile === "adaptive") {
+        text += " The route also sets the answer budget: no reasoning for routine lookups, low for frontier answers, and low verbosity for both. The baseline uses its usual model defaults.";
+      }
       const receipt = state.status?.small_model_receipt;
       text += state.config.mode === "live" && receipt && modeReady(state.lever, mode)
         ? ` Verified small model: ${receipt.model}.`

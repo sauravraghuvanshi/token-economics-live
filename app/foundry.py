@@ -49,6 +49,7 @@ class Reply:
     routing_mode: str | None = None
     reasoning_effort: str | None = None
     deployment_model: str | None = None
+    verbosity: str | None = None
 
     @property
     def effective_model(self) -> str:
@@ -147,9 +148,12 @@ def agent_reply(data: dict[str, Any], spec: AgentSpec, version: str,
     mode = router.get("mode") if isinstance(router, dict) else None
     reasoning = data.get("reasoning")
     effort = reasoning.get("effort") if isinstance(reasoning, dict) else None
+    text_options = data.get("text")
+    verbosity = text_options.get("verbosity") if isinstance(text_options, dict) else None
     return Reply(model, text, usage, request_id, agent=spec.name, agent_version=version,
                  response_id=response_id, sent=sent, routing_mode=mode.lower() if isinstance(mode, str) else None,
-                 reasoning_effort=effort if isinstance(effort, str) else None)
+                 reasoning_effort=effort if isinstance(effort, str) else None,
+                 verbosity=verbosity if isinstance(verbosity, str) else None)
 
 
 class LiveClient:

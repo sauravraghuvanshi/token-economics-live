@@ -29,12 +29,13 @@ class CallSession:
         if self.spend is not None:
             self.spend.check()
         start = time.time_ns()
+        timer = time.perf_counter_ns()
         sent = {"kind": kind, "deployment": deployment, "sent": body}
         try:
             reply, retries = await with_retry(lambda: self.client.invoke(kind, deployment, body,
                                                                          context or self.context))
         except ModelError as error:
-            end = time.time_ns()
+            end = start + (time.perf_counter_ns() - timer)
             self.calls.append({**sent, "error": str(error), "usage": None, "cost_usd": None,
                                "latency_ms": (end - start) // 1_000_000, "transport_retries": error.retries})
             self.metric_spans.append((self.calls[-1], start, end))
@@ -42,10 +43,12 @@ class CallSession:
                 self.spend.record(None)
             raise
         mismatch: ModelMismatch | None = None
+        verification_ms: int | None = None
         # A direct Azure response may report the deployment alias. A router alias is never proof of its selection.
         if (expected_model in LUNA_VERSIONS and kind == "chat" and isinstance(self.client, LiveClient)
                 and deployment == reply.model == self.client.settings.active_small_deployment
                 and model_family(reply.model) not in LUNA_VERSIONS):
+            verification_start = time.perf_counter_ns()
             try:
                 identity = await self.client.deployment_model(deployment, project_call=reply.agent is not None)
             except ModelError as error:
@@ -54,7 +57,8 @@ class CallSession:
                 reply = replace(reply, deployment_model=identity)
                 if identity != f"{expected_model}-{LUNA_VERSIONS[expected_model]}":
                     mismatch = ModelMismatch(expected_model, reply.model, f"Azure deployment metadata identifies {identity}.")
-        end = time.time_ns()
+            verification_ms = (time.perf_counter_ns() - verification_start) // 1_000_000
+        end = start + (time.perf_counter_ns() - timer)
         row = {**sent, "response_model": reply.model, "raw_usage": reply.usage,
                "x_request_id": reply.request_id, "transport_retries": retries,
                "latency_ms": reply.fixture_latency_ms if reply.fixture_latency_ms is not None
@@ -66,8 +70,12 @@ class CallSession:
             row["routing_mode"] = reply.routing_mode
         if reply.reasoning_effort is not None:
             row["reasoning_effort"] = reply.reasoning_effort
+        if reply.verbosity is not None:
+            row["verbosity"] = reply.verbosity
         if reply.deployment_model is not None:
             row["deployment_model"] = reply.deployment_model
+        if verification_ms is not None:
+            row["deployment_verification_ms"] = verification_ms
         try:
             usage = Usage.normalise(kind, reply.usage)
         except ValueError as exc:
@@ -90,11 +98,15 @@ class CallSession:
             self.calls[-1]["error"] = str(mismatch)
             self.calls[-1].pop("output", None)
             raise mismatch
-        reasoning = reply.sent.get("reasoning") if reply.sent else None
-        if isinstance(reasoning, dict) and (effort := reasoning.get("effort")) and reply.reasoning_effort != effort:
-            message = "Foundry did not confirm the requested reasoning effort."
-            self.calls[-1]["error"] = message
-            raise ModelError(message)
+        controls = reply.sent if reply.sent is not None else body.get("extra_body", {})
+        for field_name, key, reported, label in (("reasoning", "effort", reply.reasoning_effort, "reasoning effort"),
+                                                 ("text", "verbosity", reply.verbosity, "answer verbosity")):
+            options = controls.get(field_name)
+            if isinstance(options, dict) and (requested := options.get(key)) is not None and reported != requested:
+                message = f"Foundry did not confirm the requested {label}."
+                self.calls[-1]["error"] = message
+                self.calls[-1].pop("output", None)
+                raise ModelError(message)
         return reply
 
     def role(self, kind: str, output: Any) -> None:
@@ -131,6 +143,7 @@ class CallSession:
                 "lever": ctx.lever, "mode": ctx.mode, "lane": ctx.lane, "run_id": run_id, "request_id": ctx.request_id,
                 "deployment": row["deployment"], "response_model": row.get("response_model"),
                 "deployment_model": row.get("deployment_model"),
+                "deployment_verification_ms": row.get("deployment_verification_ms"),
                 "foundry_agent": row.get("foundry_agent"),
                 "foundry_agent_version": row.get("foundry_agent_version"),
                 "foundry_response_id": row.get("foundry_response_id"),
@@ -138,6 +151,7 @@ class CallSession:
                 "prompt_tokens": u.get("prompt"), "cached_tokens": u.get("cached"),
                 "cache_write_tokens": u.get("cache_write"), "completion_tokens": u.get("completion"),
                 "reasoning_tokens": u.get("reasoning"), "reasoning_effort": row.get("reasoning_effort"),
+                "verbosity": row.get("verbosity"),
                 "cost_usd": row["cost_usd"], "pass": passed,
                 "latency_ms": row["latency_ms"], "transport_retries": row["transport_retries"],
                 "kind": row["kind"], "error": bool(row.get("error")),
