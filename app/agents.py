@@ -5,7 +5,7 @@ from typing import Any
 
 from .dataset import COMBINED_LEVER
 from .prompts import ANSWER_SCHEMA, EXTRACT_SCHEMA, responses_format
-from .settings import SUPPORT_SMALL_MODEL, Settings
+from .settings import Settings
 
 SUPPORT = "Use the instructions and policy context supplied for the current CloudDesk benchmark request. Reply in English."
 INVOICE = "Follow the extraction instructions provided with the current invoice. Write any notes in English."
@@ -27,22 +27,17 @@ class AgentSpec:
         }
 
 
-def small_support_key(cfg: Settings) -> str:
-    return "support-lever-luna" if cfg.support_small_model == SUPPORT_SMALL_MODEL else "support-lever-small"
-
-
 def catalog(cfg: Settings) -> dict[str, AgentSpec]:
     agents = {
         "support-baseline": (cfg.frontier_deployment, "Support without the selected runtime lever."),
         "support-lever": (cfg.frontier_deployment, "Support with the selected lever, using the frontier model."),
-        small_support_key(cfg): (cfg.active_small_deployment, "Support with the small model after routing, or the small-only test."),
+        "support-lever-luna": (cfg.active_small_deployment, "Support with the small model after routing, or the small-only test."),
         "support-lever-router": (cfg.router_deployment, "Support through the Foundry model router."),
         "invoice-baseline": (cfg.active_small_deployment, "Invoice extraction on the retry-until-ceiling path."),
         "invoice-lever": (cfg.active_small_deployment, "Invoice extraction on the bounded retry or no-retry path."),
     }
     return {
-        key: AgentSpec(f"tokecon-{key}" + ("-luna" if key.startswith("invoice") and
-                                           cfg.support_small_model == SUPPORT_SMALL_MODEL else ""),
+        key: AgentSpec(f"tokecon-{key}" + ("-luna" if key.startswith("invoice") else ""),
                        deployment, f"Token Economics Live | {description}",
                        ANSWER_SCHEMA if key.startswith("support") else EXTRACT_SCHEMA,
                        SUPPORT if key.startswith("support") else INVOICE,
@@ -51,7 +46,7 @@ def catalog(cfg: Settings) -> dict[str, AgentSpec]:
     }
 
 
-def lane_keys(cfg: Settings, lever: str, mode: str) -> dict[str, tuple[str, ...]]:
+def lane_keys(lever: str, mode: str) -> dict[str, tuple[str, ...]]:
     if lever == "retry_killswitch":
         return {"control": ("invoice-baseline",), "candidate": ("invoice-lever",)}
     candidate: tuple[str, ...]
@@ -60,9 +55,9 @@ def lane_keys(cfg: Settings, lever: str, mode: str) -> dict[str, tuple[str, ...]
     elif mode == "foundry_router":
         candidate = ("support-lever-router",)
     elif mode == "small_all":
-        candidate = (small_support_key(cfg),)
+        candidate = ("support-lever-luna",)
     else:
-        candidate = (small_support_key(cfg), "support-lever")
+        candidate = ("support-lever-luna", "support-lever")
     return {"control": ("support-baseline",), "candidate": candidate}
 
 

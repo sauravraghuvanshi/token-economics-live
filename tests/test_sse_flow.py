@@ -291,7 +291,7 @@ def test_access_single_active_resume_and_follow_up(api):
     assert api.post("/api/cache/clear", headers={"X-Demo-Code": "fixture-code"}).json()["cleared"]
 
 
-@pytest.mark.parametrize(("deployment", "family"), [(None, "gpt-4.1-mini"), ("gpt-6-luna", "gpt-6-luna")])
+@pytest.mark.parametrize(("deployment", "family"), [(None, "gpt-6-luna"), ("gpt-5.6-luna", "gpt-5.6-luna")])
 def test_public_readiness_uses_only_the_cached_live_verdict(tmp_path, monkeypatch, deployment, family):
     probes = []
     monkeypatch.setattr(StatusProbe, "refresh", lambda probe: probes.append(probe))
@@ -307,10 +307,16 @@ def test_public_readiness_uses_only_the_cached_live_verdict(tmp_path, monkeypatc
         probe.deployments = dict.fromkeys(settings.deployments.values(), "ok")
         assert client.get("/readyz").status_code == 503
         probe.agents = dict.fromkeys((agent.name for agent in catalog(settings).values()), "ok")
+        assert client.get("/readyz").status_code == 503
+        receipt = {"model": family, "mode": DIRECT_ROUTING_MODE, "case": "mr-01", "agent": "tokecon-support-lever-luna",
+                   "agent_version": "7", "checked_at": "2026-12-08T03:04:05Z"}
+        probe.small_receipt = {**receipt, "model": "gpt-4.1-mini-2025-04-14"}
+        assert client.get("/readyz").status_code == 503
+        probe.small_receipt = receipt
         response = client.get("/readyz")
         assert response.status_code == 200
         assert response.json() == {"mode": "live", "workload_version": WORKLOAD_VERSION,
-                                   "support_small_model": family, "invoice_model": family}
+                                   "support_small_model": family, "invoice_model": family, "small_model_receipt": receipt}
 
         agent = next(iter(probe.agents))
         probe.agents[agent] = "error"
@@ -319,6 +325,40 @@ def test_public_readiness_uses_only_the_cached_live_verdict(tmp_path, monkeypatc
         probe.demo.missing.add("missing-fixture-meter")
         assert client.get("/readyz").json() == {"detail": "Live deployment is not ready."}
         assert probes == [probe]
+
+
+def test_live_batch_stops_and_blocks_further_runs_if_the_luna_alias_starts_returning_mini(tmp_path, monkeypatch):
+    cfg = Settings(foundry_mode="live", data_dir=tmp_path, demo_access_code="fixture-code",
+                   support_small_deployment="small-prod", small_model_family="gpt-5.6-luna",
+                   foundry_endpoint="https://fixture.services.ai.azure.com",
+                   foundry_project_endpoint="https://fixture.services.ai.azure.com/api/projects/demo",
+                   azure_openai_base_url="https://fixture.openai.azure.com/openai/v1/")
+
+    class Misrouted(FakeClient):
+        async def invoke(self, kind, deployment, body, ctx):
+            reply = await super().invoke(kind, deployment, body, ctx)
+            if deployment == "small-prod":
+                return replace(reply, model="gpt-4.1-mini-2025-04-14")
+            return reply
+
+    monkeypatch.setattr(StatusProbe, "refresh", lambda probe: None)
+    app = create_app(cfg, Misrouted(cfg))
+    with TestClient(app) as client:
+        probe = app.state.probe
+        probe.deployments = dict.fromkeys(cfg.deployments.values(), "ok")
+        probe.agents = dict.fromkeys((agent.name for agent in catalog(cfg).values()), "ok")
+        probe.small_receipt = {"model": "gpt-5.6-luna-2026-07-09"}
+        run_id = start(client, "model_routing", DIRECT_ROUTING_MODE, 5)
+        events = get_events(client, run_id)
+        assert events[-1][0] == "run_error" and events[-1][1]["fatal"]
+        rows = [r for event, r in events if event == "lane_result"]
+        assert {r["request_id"] for r in rows} == {"mr-01"}
+        wrong, = [c for r in rows if r["lane"] == "candidate" for c in r["calls"] if c["kind"] == "chat"]
+        assert wrong["response_model"].startswith("gpt-4.1-mini") and "output" not in wrong and wrong["raw_usage"]
+        assert Decimal(wrong["cost_usd"]) > 0 and client.get("/api/scoreboard").json()["runs"] == []
+        assert client.get("/readyz").status_code == 503
+        assert client.post("/api/runs", json={"lever": "model_routing", "mode": DIRECT_ROUTING_MODE, "count": 5},
+                           headers={"X-Demo-Code": "fixture-code"}).status_code == 503
 
 
 async def test_live_comparisons_do_not_overlap_readiness_inference(tmp_path):
@@ -331,7 +371,7 @@ async def test_live_comparisons_do_not_overlap_readiness_inference(tmp_path):
 
     class HeldProbe(FakeClient):
         async def invoke(self, kind, deployment, body, ctx):
-            if ctx.request_id == "status":
+            if ctx.request_id == "status" or ctx.lever == "model_routing":
                 checking.set()
                 await release.wait()
             else:

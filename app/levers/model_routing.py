@@ -3,7 +3,7 @@ from typing import Any
 from ..calls import CallSession
 from ..dataset import DIRECT_ROUTING_MODE
 from ..foundry import ModelError, Reply
-from ..settings import FRONTIER_MODEL, SUPPORT_SMALL_MODEL, Settings, model_family
+from ..settings import FRONTIER_MODEL, Settings, model_family
 from .prompt_caching import answer
 
 TIER_QUESTION = {
@@ -76,12 +76,11 @@ async def route(calls: CallSession, cfg: Settings, policies: str, text: str, tim
             elif small:
                 deployment, detail["tier"] = cfg.active_small_deployment, "small"
     fresh_input = mode in {DIRECT_ROUTING_MODE, "foundry_router"}
-    explicit_supported = kind == "chat" and (
-        cfg.support_small_model == SUPPORT_SMALL_MODEL if detail["tier"] == "small" else fresh_input or cache_key is not None
-    )
+    explicit_supported = kind == "chat" and (detail["tier"] == "small" or fresh_input or cache_key is not None)
     reply = await answer(calls, cfg, policies, text, timestamp, ticket, deployment=deployment,
                          kind=kind, policies_first=not fresh_input, cache_prompt=not fresh_input,
                          explicit_supported=explicit_supported,
+                         router_model=router_pool(cfg, router_mode)[0] if router_mode else None,
                          additional=router_controls(cfg, router_mode) if router_mode else None, cache_key=cache_key)
     detail["answer_model"] = reply.model
     if router_mode:

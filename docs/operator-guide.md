@@ -19,8 +19,8 @@ User. No model API key is used.
 Use the approved subscription, location and Foundry account. Locate the exact
 model versions and deployments listed in the [specification](../Instruction.md)
 before provisioning. Set `DEPLOY_MODELS=true` **only** after checking that the
-six deployment names are unused and that you have quota. Leave it `false` to
-reuse six existing deployments; set their names via the variables in
+five deployment names are unused and that you have quota. Leave it `false` to
+reuse five existing deployments; set their names via the variables in
 [`.env.example`](../.env.example). The default deploys no new Foundry account.
 `CREATE_FOUNDRY=true` opts into a separate account and project plus five deployments.
 
@@ -40,11 +40,15 @@ azd env set MONITORING_PUBLISHER_ROLE_ID (az role definition list --subscription
 
 Look up `Azure AI User` if the renamed `Foundry User` is not present. Set
 `COGNITIVE_SERVICES_USER_ROLE_ID` by the same lookup if the Decision endpoint
-requires it. Set the router to **Balanced** with GPT-6-Luna and
-GPT-6.1 Sol, covered by the [pricing file](../config/pricing.json). Guided
-routing can narrow that pool, not add models; it needs GPT-6-Luna and
-GPT-6.1 Sol in the pool. If a separate operator manages Foundry, have them
-apply those settings and allow time for them to take effect.
+requires it. For a new environment, the template uses **Balanced**, with the
+selected Luna and GPT-6.1 Sol (`2026-09-29`) in the router. Guided requests
+can narrow the deployed pool, not add models. `SMALL_MODEL_FAMILY` defaults
+to `gpt-6-luna` (`2026-09-22`); `gpt-5.6-luna` (`2026-07-09`) is the only
+alternative. Set `azd env set SMALL_MODEL_FAMILY 'gpt-5.6-luna'` to choose it.
+If the deployment has a custom name, set `SUPPORT_SMALL_DEPLOYMENT` to that
+alias in the azd environment; the template sets **both** deployment settings
+to it and keeps the separate family. Do not use the provisioning template to
+modify an existing router or upgrade a live site.
 
 Calibrate `NAIVE_SIMILARITY_THRESHOLD` and `TIGHT_KILL_SWITCH_USD` for the
 deployment before running the full acceptance matrix. See the [live dry-run
@@ -73,7 +77,8 @@ Use the configured Luna deployment name and the project endpoint and directory
 returned by Azure (the provision step also exports `FOUNDRY_PROJECT_ENDPOINT`):
 
 ```powershell
-$env:SUPPORT_SMALL_DEPLOYMENT = 'gpt-6-luna'
+$env:SMALL_MODEL_FAMILY = 'gpt-6-luna' # Or gpt-5.6-luna
+$env:SMALL_DEPLOYMENT = $env:SUPPORT_SMALL_DEPLOYMENT = $env:SMALL_MODEL_FAMILY # Or the verified deployment alias
 python -m scripts.sync_agents --project-endpoint '<confirmed project endpoint>' --tenant-id '<directory ID>' --apply
 azd deploy web --no-prompt
 ```
@@ -89,47 +94,123 @@ separately. Use `scripts.sync_agents` without `--apply` to verify the live
 definitions without editing them. For local Live runs in a nondefault Azure
 directory, set `AZURE_TENANT_ID` to use an explicit Azure CLI credential.
 
-### Upgrade an existing demo to GPT-6-Luna
+<a id="upgrade-an-existing-demo-to-gpt-6-luna"></a>
 
-The app and model can be released independently. An existing host explicitly
-configured for Mini stays ready while the new model and agents are staged.
-There is **no automatic fallback** to Mini if a Luna request fails.
+### Cut over an existing demo to an approved Luna
 
-1. In the demo's existing Foundry account, verify regional quota and deploy
-   `gpt-6-luna`, OpenAI version `2026-09-22`, as Global Standard. For example,
-   from the signed-in operator shell: `az cognitiveservices account deployment create
-   --subscription <subscription> -g <group> -n <account> --deployment-name gpt-6-luna
-   --model-name gpt-6-luna --model-format OpenAI --model-version 2026-09-22
-   --sku-name GlobalStandard --sku-capacity <approved-capacity>`. Do not replace
-   a deployment in use with a different model.
-2. [Update the existing router's model subset](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router-configure#route-to-a-subset-of-models)
-   to include Luna and GPT-6.1 Sol. Preserve capacity, filter, routing mode and
-   existing entries during staging. Allow up to five minutes for propagation.
-3. From the repository root in an authorized PowerShell 7.4+ session, preview
-   the cutover. The command checks the running app version and reads back the
-   actual Luna model and router subset; it does not start inference or update Azure.
+Use the signed-in **human operator's** PowerShell 7.4+ session, Azure CLI and
+the release checkout's Python environment (`-Python` overrides the Windows
+venv path). Use a maintenance window: do not run another rollout, deployment
+edit, or agent publication concurrently. The operator needs existing access to
+read the site settings, model deployments and agents; staging needs the
+corresponding narrowly scoped writes, and creation needs subscription quota
+visibility. Applying needs permission to update this site's settings. **Do not
+give these privileges to the publishing workflow or app identity.** This is
+not `azd provision`; no accounts, role grants or sign-in changes are made.
+
+1. **Preview (no writes or inference).** From the repository root:
 
    ```powershell
-   $target = @{ Subscription = '<subscription ID>'; ResourceGroup = '<group>'; WebApp = '<app name>' }
+   $target = @{ Subscription = '<subscription ID>'; ResourceGroup = '<site group>'; WebApp = '<site name>' }
+   # If the Foundry account is in another group in this subscription:
+   # $target.FoundryResourceGroup = '<Foundry group>'
    .\scripts\activate-luna.ps1 @target
-   .\scripts\activate-luna.ps1 @target -Apply  # Only after reviewing the target.
    ```
 
-   `-Apply` stages three separately named agents (`tokecon-support-lever-luna`,
-   `tokecon-invoice-baseline-luna`, `tokecon-invoice-lever-luna`), verifies all
-   six definitions, then switches both small-model settings in one update. It
-   does not provision infrastructure, grant permissions, clear history, or
-   change the spend guard.
-4. The cutover is verified only when `/readyz` reports **both**
-   `support_small_model: gpt-6-luna` and `invoice_model: gpt-6-luna`. Readiness
-   checks direct and guided support and both invoice agents with real inference.
-   In a signed-in run, inspect a routine request, a hard request, and an invoice
-   retry or Combined receipt: expect Luna, Sol, and Luna respectively. The
-   optional chat reviewer also requires Luna. Then remove GPT-4.1 and Mini from
-   this demo router's subset if dedicated to this app; guided requests already
-   exclude them after cutover. Don't delete shared deployments or edit historical
-   receipts. To roll back, restore the original two settings while the legacy
-   agents and Mini router entry are still available.
+   The command inspects the actual configured account, router subset, six
+   named agents and healthy Global Standard/OpenAI deployments. It prefers
+   exact `gpt-6-luna` `2026-09-22`, then existing `gpt-5.6-luna` `2026-07-09`,
+   **before** proposing to create anything. It respects any existing compatible
+   Luna agent binding. Review the printed family and alias and pin them for
+   the rest of the operation. For example:
+
+   ```powershell
+   $profile = @{ LunaFamily = 'gpt-6-luna'; LunaDeployment = 'gpt-6-luna' }
+   # Alternative example: @{ LunaFamily = 'gpt-5.6-luna'; LunaDeployment = 'routine-west' }
+   .\scripts\activate-luna.ps1 @target @profile
+   ```
+
+2. **Stage Foundry only.** No build marker or healthy `/readyz` is required;
+   this can be done **before publishing the strict app**, or while it is
+   correctly returning 503. The strict release never calls a legacy GPT-4.1
+   deployment setting; it tries the canonical selected Luna instead. Until a
+   real Luna response is verified, Luna-dependent runs remain blocked. Other
+   verified frontier-only modes and historical receipts remain available.
+   With an existing approved deployment:
+
+   ```powershell
+   .\scripts\activate-luna.ps1 @target @profile -Stage
+   ```
+
+   If the selected alias is missing, choose an unused name and an explicitly
+   approved number of **capacity units**, not TPM (example: 10). First preview
+   that allocation, then use the same command with `-Stage`:
+
+   ```powershell
+   .\scripts\activate-luna.ps1 @target @profile -Capacity 10
+   .\scripts\activate-luna.ps1 @target @profile -Capacity 10 -Stage
+   ```
+
+   A stage can create **one** missing pinned deployment (1–30 units; no
+   resizing), append only missing Luna/Sol entries to the existing dedicated
+   `model-router` `2025-11-18`, and create missing members of the six-agent
+   catalog. Creation checks [regional available capacity and free subscription
+   quota](https://learn.microsoft.com/azure/foundry/openai/how-to/quota#programmatically-check-quota-and-capacity);
+   neither reserves capacity. If unavailable, preview the other approved family
+   or stop. Existing deployments must be running, on the pinned version, with
+   no spillover target. A newly created deployment uses the account's default
+   guardrail; if your policy requires a custom one, use an appropriately
+   preconfigured deployment instead.
+
+   The [router update uses the management API's complete PUT body](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router-configure#route-to-a-subset-of-models):
+   same SKU/capacity, filters, mode, tags and prior entries; it re-reads the
+   deployment, sends `If-Match`, and verifies the result. It never replaces an
+   implicit full pool with a smaller one. If the separately managed Sol or
+   dedicated router is missing, have the resource owner supply the existing
+   app's pinned Sol and a dedicated, explicitly configured router before
+   proceeding; do not repurpose a shared router. Allow up to five minutes for
+   pool propagation. Shared consumers of this router can see the added models.
+
+   Both families use **the same six distinct agent names**, including
+   `tokecon-support-lever-luna`, `tokecon-invoice-baseline-luna` and
+   `tokecon-invoice-lever-luna`. Existing definitions must match the checkout.
+   The stage **never** publishes versions over existing names, including the
+   three shared frontier/router agents. If the Luna names are bound to another
+   approved profile, keep that compatible alias or coordinate an isolated
+   project for migration. Do not run `sync_agents --apply` against those
+   shared names. A failed stage can leave additive resources in place;
+   inspect them and re-preview. A successful stage is **not a live cutover**.
+
+3. **Release the code, then switch the site.** Use a clean checkout of the
+   revision actually being published. Once `/static/build.json` serves its
+   SHA, do not wait for the CI readiness check to turn green: the strict app
+   may need the switch first. Apply the staged profile from the operator shell:
+
+   ```powershell
+   .\scripts\activate-luna.ps1 @target @profile -Apply
+   ```
+
+   Apply performs no Foundry writes. It rechecks the model, deployed pool
+   and all six agent definitions, then changes only `SMALL_DEPLOYMENT`,
+   `SUPPORT_SMALL_DEPLOYMENT` and `SMALL_MODEL_FAMILY` together and reads them
+   back. Changing settings restarts the app and runs its real (billable)
+   startup probes. Success requires the serving SHA before and after, HTTP
+   200 Live `/readyz` for that workload, **both** `support_small_model` and
+   `invoice_model` equal to the selected family, and a real `mr-01` routine
+   support receipt from its matching versioned Luna agent. The readiness
+   gate also probes guided routing and both invoice agents. Run the signed-in
+   receipt check for a routine request, a hard request and an invoice retry:
+   expect the chosen Luna, Sol and the chosen Luna, respectively.
+
+   On failure, do not report the site ready. Inspect the signed-in `/api/status`,
+   deployment state/pool, App Service logs and build marker. If settings were
+   already correct but startup probes ran before staging finished, use the
+   authorized status refresh or restart the site in the change window
+   (`az webapp restart --subscription $target.Subscription -g $target.ResourceGroup -n $target.WebApp`),
+   then repeat `-Apply`. A blocked CI check can be rerun after operator
+   verification. Recovery is to repair the selected profile or verify another
+   approved Luna, **never** switch back to GPT-4.1(-mini). Keep old receipts,
+   recordings and spend data unchanged; they are not Luna evidence.
 
 ## Microsoft sign-in for the hosted demo
 
@@ -236,7 +317,7 @@ Fake timings are fixtures, not Azure latency evidence.
 
 The app must return `ok` at `/healthz`. `/readyz` returns the Live workload
 version and the support and invoice model families after all required deployments,
-six agents, and pricing are ready. When Luna is enabled, startup probes exercise
+six agents, and pricing are ready. Startup probes exercise
 both model-routing paths and both named invoice agents. Neither endpoint itself triggers inference. The signed-in
 `/api/status` provides details.
 Startup probes use managed identity and can take time after a fresh
@@ -302,8 +383,10 @@ gh variable set AZURE_RESOURCE_GROUP --repo $repo --body $group
 gh variable set AZURE_WEBAPP_NAME --repo $repo --body $app
 ```
 
-Before enabling publishing, confirm `/readyz` reports the Live workload
-version. Verify the router's deployed pool from Azure:
+For an already configured site, confirm `/readyz` reports the Live workload
+version. On an initial Luna cutover, stage Foundry first; publish the strict
+release and apply its settings once its build marker is live, even if its
+pre-switch `/readyz` is 503. Verify the router's deployed pool from Azure:
 
 ```powershell
 $foundryAccountId = '<confirmed ARM resource ID of the Foundry account>'
@@ -312,8 +395,8 @@ az rest --method get --url "https://management.azure.com${router}?api-version=20
     --query '{state:properties.provisioningState,models:properties.routing.models[].name}'
 ```
 
-Before activating Luna, wait for the router to report `Succeeded`
-with GPT-6-Luna and GPT-6.1 Sol in its pool. To enable
+Before activating Luna, verify that the router reports `Succeeded` with the
+selected, pinned Luna and GPT-6.1 Sol in its actual pool. To enable
 publishing and trigger a fresh run:
 
 ```powershell

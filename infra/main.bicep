@@ -20,7 +20,10 @@ param monitoringPublisherRoleId string
 @minLength(16)
 param demoAccessCode string
 param frontierDeployment string = 'gpt-6.1-sol'
-param supportSmallDeployment string = 'gpt-6-luna'
+@allowed(['', 'gpt-6-luna', 'gpt-5.6-luna'])
+param smallModelFamily string = ''
+@description('Optional deployment alias for the selected Luna family.')
+param supportSmallDeployment string = ''
 param routerDeployment string = 'model-router'
 param decisionDeployment string = 'decision-1.1'
 param embeddingDeployment string = 'text-embedding-3-small'
@@ -28,6 +31,12 @@ param tightKillSwitchUsd string = ''
 param naiveSimilarityThreshold string = '0.80'
 
 var useNew = createFoundry == 'true'
+var lunaFamilies = ['gpt-6-luna', 'gpt-5.6-luna']
+var canonicalSmall = empty(supportSmallDeployment) ? 'gpt-6-luna' : toLower(supportSmallDeployment)
+var selectedFamily = !empty(smallModelFamily) ? smallModelFamily : (contains(lunaFamilies, canonicalSmall) ? canonicalSmall : fail('Set SMALL_MODEL_FAMILY for a custom Luna deployment alias.'))
+var smallAlias = empty(supportSmallDeployment) ? selectedFamily : supportSmallDeployment
+var misleadingAlias = startsWith(toLower(smallAlias), 'gpt-4.1') || (contains(lunaFamilies, toLower(smallAlias)) && toLower(smallAlias) != selectedFamily)
+var smallDeployment = misleadingAlias ? fail('The small deployment name conflicts with the selected Luna family.') : smallAlias
 var suffix = uniqueString(subscription().id, environmentName, location)
 var tags = {
   'azd-env-name': environmentName
@@ -77,8 +86,9 @@ module web './modules/appservice.bicep' = {
       FOUNDRY_ENDPOINT: useNew ? newFoundry!.outputs.resourceEndpoint : foundryEndpoint
       FOUNDRY_PROJECT_ENDPOINT: useNew ? newFoundry!.outputs.projectEndpoint : foundryProjectEndpoint
       FRONTIER_DEPLOYMENT: frontierDeployment
-      SMALL_DEPLOYMENT: supportSmallDeployment
-      SUPPORT_SMALL_DEPLOYMENT: supportSmallDeployment
+      SMALL_DEPLOYMENT: smallDeployment
+      SUPPORT_SMALL_DEPLOYMENT: smallDeployment
+      SMALL_MODEL_FAMILY: selectedFamily
       ROUTER_DEPLOYMENT: routerDeployment
       DECISION_DEPLOYMENT: decisionDeployment
       EMBEDDING_DEPLOYMENT: embeddingDeployment
@@ -116,7 +126,8 @@ module models './modules/models.bicep' = if (useNew || deployModels == 'true') {
   params: {
     foundryAccountName: foundryAccountName
     frontierDeployment: frontierDeployment
-    supportSmallDeployment: supportSmallDeployment
+    supportSmallDeployment: smallDeployment
+    smallModelFamily: selectedFamily
     routerDeployment: routerDeployment
     decisionDeployment: decisionDeployment
     embeddingDeployment: embeddingDeployment

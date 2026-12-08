@@ -190,18 +190,15 @@ def test_luna_cutover_preserves_history_and_nonrouting_headlines(tmp_path):
     store = Recordings(cfg)
     prices = PriceBook.load(cfg.pricing_path)
     signatures = benchmark_keys(cfg, prices)
-    mini_signatures = benchmark_keys(Settings(small_deployment="gpt-4.1-mini", support_small_deployment=None), prices)
-    previous = mini_signatures["model_routing"]
-    assert signatures["prompt_caching"] == mini_signatures["prompt_caching"]
-    assert signatures["response_cache"] == mini_signatures["response_cache"]
-    assert signatures["retry_killswitch"] != mini_signatures["retry_killswitch"]
-    assert signatures[COMBINED_LEVER] not in {mini_signatures[COMBINED_LEVER], signatures["model_routing"]}
+    previous = signatures["response_cache"]  # Pre-cutover runs shared this key across all levers.
+    alternative = benchmark_keys(Settings(support_small_deployment="gpt-5.6-luna"), prices)
+    assert all(signatures[k] == alternative[k] for k in ("prompt_caching", "response_cache"))
+    assert all(signatures[k] not in {alternative[k], previous} for k in ("model_routing", "retry_killswitch", COMBINED_LEVER))
     base = {"started_at": "2026-12-07T10:00:00Z", "benchmark": previous}
     prompt = {**measurement(1), **base}
     mini = {**measurement(2), **base, "lever": "model_routing", "mode": DIRECT_ROUTING_MODE}
     for row in (prompt, mini):
         store.add_demo_run(row)
-    assert evidence(store, TABS, mini_signatures, 16)["benchmarks"][1]["result"] == mini
     combined = {**measurement(3), "schema": 1, "lever": COMBINED_LEVER, "mode": COMBINED_MODE,
                 "count": 16, "started_at": base["started_at"],
                 "events": [{"event": "run_started", "data": {"run_id": "mini-combined"}},

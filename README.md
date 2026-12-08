@@ -196,13 +196,19 @@ answer call. A response-cache hit skips the answer agent entirely.
 | Support | `tokecon-support-baseline` | `tokecon-support-lever`, `tokecon-support-lever-luna`, `tokecon-support-lever-router` |
 | Invoices | `tokecon-invoice-baseline-luna` | `tokecon-invoice-lever-luna` |
 
-GPT-6-Luna is the default small model for routine support, both invoice lanes,
-their retries, and the optional model reviewer. They use **one** deployment;
-hard support questions still go to GPT-6.1 Sol. A pre-upgrade host explicitly
-configured for Mini stays on Mini until the [cutover](docs/operator-guide.md#upgrade-an-existing-demo-to-gpt-6-luna).
-Check `/readyz`: both `support_small_model` and `invoice_model` must say
-`gpt-6-luna`. Inspect shows what Foundry actually returned. Old receipts and
-their prices are never relabeled.
+The small tier accepts **only GPT-6-Luna or GPT-5.6-Luna**. Routine support,
+both invoice lanes, retries, and the optional model reviewer use the same
+deployment. Hard support questions still use GPT-6.1 Sol. A stale
+`gpt-4.1-mini` setting never authorizes a Mini call: the app checks the selected
+Luna deployment (GPT-6-Luna by default) instead. For custom aliases, set
+`SMALL_MODEL_FAMILY` to the actual Luna family.
+
+After [staging and switching the deployment](docs/operator-guide.md#upgrade-an-existing-demo-to-gpt-6-luna),
+check `/readyz`. `small_model_receipt.model` is the model **returned by Foundry**
+on the invoice-date question, not the configured alias. If Luna isn't verified,
+new Luna-dependent runs return HTTP 503; independently verified frontier-only
+modes, history and replays remain available. Historical Mini receipts keep
+their original model and prices.
 
 ## Technology
 

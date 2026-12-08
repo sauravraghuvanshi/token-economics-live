@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from .calls import CallSession
 from .dataset import COMBINED_LEVER, DIRECT_ROUTING_MODE, WORKLOAD_VERSION, Dataset, Invoice, Request
-from .foundry import CallContext, ModelClient, ModelError
+from .foundry import CallContext, ModelClient, ModelError, ModelMismatch
 from .grading import grade, parse_answer
 from .guards import SpendLimit, SpendWindow
 from .kpis import kpis
@@ -66,6 +66,7 @@ class Run:
     results: list[dict[str, Any]] = field(default_factory=list)
     summary: dict[str, Any] | None = None
     done: bool = False
+    model_error: str | None = None
     baseline_stop_requested: bool = False
     recorded_at: str | None = None
     recording_source: str | None = None
@@ -87,7 +88,7 @@ class Run:
     def snapshot(self) -> dict[str, Any]:
         return {"run_id": self.id, "lever": self.lever, "mode": self.mode, "count": self.count,
                 "source": self.source, "started_at": self.started_at, "summary": self.summary,
-                "done": self.done, "results": self.results, "recorded_at": self.recorded_at,
+                "done": self.done, "results": self.results, "error": self.model_error, "recorded_at": self.recorded_at,
                 "recording_source": self.recording_source, "baseline_stop_requested": self.baseline_stop_requested}
 
 
@@ -101,6 +102,7 @@ class Demo:
         self.active: asyncio.Task | None = None
         self.active_run_id: str | None = None
         self.missing: set[str] = set()
+        self.model_mismatches: dict[str, str] = {}
         self.benchmarks = benchmark_keys(settings, prices)
 
     @property
@@ -211,6 +213,10 @@ class Demo:
             detail, preview, reasons = await self.process(run, row, calls, combined_cache)
         except (ModelError, SpendLimit) as error:
             status, reasons = "error", [str(error)]
+            if isinstance(error, ModelMismatch):
+                run.model_error = str(error)
+                if run.source == "live":
+                    self.model_mismatches[error.expected] = str(error)
         missing = [item for call in calls.calls for item in call.get("missing_prices", [])]
         if missing:
             self.missing.update(missing)
@@ -291,6 +297,9 @@ class Demo:
                         result = await future
                         run.results.append(result)
                         run.emit("lane_result", result)
+                if run.model_error:
+                    run.emit("run_error", {"message": f"{run.model_error} Stopped before the next input.", "fatal": True})
+                    return
                 run.emit("kpis", self.measure(run))
             run.summary = {**self.measure(run), "elapsed_ms": round((time.monotonic() - run.started_clock) * 1000)}
             comparable = not run.baseline_stop_requested and not run.summary["prompt_cache_activity"]

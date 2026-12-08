@@ -14,6 +14,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 ROOT = Path(__file__).resolve().parents[1]
 MAX_DOCUMENT_RETRIES = 2
 SUPPORT_SMALL_MODEL = "gpt-6-luna"
+LUNA_MODELS = (SUPPORT_SMALL_MODEL, "gpt-5.6-luna")
 LEGACY_SMALL_MODEL = "gpt-4.1-mini"
 FRONTIER_MODEL = "gpt-6.1-sol"
 
@@ -45,8 +46,9 @@ class Settings(BaseSettings):
         "https://cognitiveservices.azure.com/.default"
     )
     frontier_deployment: str = FRONTIER_MODEL
-    small_deployment: str = Field(default=SUPPORT_SMALL_MODEL, min_length=1)
+    small_deployment: str | None = Field(default=None, min_length=1)
     support_small_deployment: str | None = Field(default=None, min_length=1)
+    small_model_family: Literal["gpt-6-luna", "gpt-5.6-luna"] | None = None
     router_deployment: str = "model-router"
     decision_deployment: str = "decision-1.1"
     embedding_deployment: str = "text-embedding-3-small"
@@ -97,15 +99,20 @@ class Settings(BaseSettings):
         return self.replay_dir or self.data_dir / "replays"
 
     @property
-    def active_small_deployment(self) -> str:
+    def configured_small_deployment(self) -> str | None:
         return self.support_small_deployment or self.small_deployment
 
     @property
     def support_small_model(self) -> str:
-        # An explicitly configured Mini deployment is the pre-cutover site, not a fallback on failure.
-        if self.support_small_deployment is None and model_family(self.small_deployment) == LEGACY_SMALL_MODEL:
-            return LEGACY_SMALL_MODEL
-        return SUPPORT_SMALL_MODEL
+        family = model_family(self.configured_small_deployment or "")
+        return self.small_model_family or (family if family in LUNA_MODELS else SUPPORT_SMALL_MODEL)
+
+    @property
+    def active_small_deployment(self) -> str:
+        alias = self.configured_small_deployment
+        if not alias or model_family(alias) in {"gpt-4.1", LEGACY_SMALL_MODEL, "gpt-4.1-nano"}:
+            return self.support_small_model
+        return alias
 
     @property
     def deployments(self) -> dict[str, str]:
@@ -136,9 +143,9 @@ class Settings(BaseSettings):
             return "Configure all required model deployment names."
         if len(set(deployments.values())) != len(deployments):
             return "Use distinct deployments for the small, frontier, router, Decision and embedding models."
-        if (self.support_small_model == SUPPORT_SMALL_MODEL
-                and model_family(self.active_small_deployment) in {"gpt-4.1", LEGACY_SMALL_MODEL}):
-            return "Configure the GPT-6-Luna deployment, not a GPT-4.1 deployment, for the small tier."
+        family = model_family(self.active_small_deployment)
+        if family in LUNA_MODELS and family != self.support_small_model:
+            return "SMALL_MODEL_FAMILY does not match the configured Luna deployment."
         if not valid_project_endpoint(self.foundry_project_endpoint):
             return "Set FOUNDRY_PROJECT_ENDPOINT to the approved Azure project endpoint with the demo agents."
         if self.router_deployment.lower() == "auto":

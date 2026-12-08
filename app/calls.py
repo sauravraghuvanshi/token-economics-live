@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
-from .foundry import CallContext, ModelClient, ModelError, Reply, with_retry
+from .foundry import CallContext, ModelClient, ModelError, ModelMismatch, Reply, with_retry
 from .guards import SpendWindow
 from .pricing import PriceBook, usd
 from .settings import model_family
@@ -69,9 +69,10 @@ class CallSession:
         if self.spend is not None:
             self.spend.record(bill.cost)
         if expected_model is not None and model_family(reply.model) != expected_model:
-            message = f"Expected {expected_model} but Foundry reported {reply.model}. Check the deployed model and agent."
-            self.calls[-1]["error"] = message
-            raise ModelError(message)
+            mismatch = ModelMismatch(expected_model, reply.model)
+            self.calls[-1]["error"] = str(mismatch)
+            self.calls[-1].pop("output", None)
+            raise mismatch
         reasoning = reply.sent.get("reasoning") if reply.sent else None
         if isinstance(reasoning, dict) and (effort := reasoning.get("effort")) and reply.reasoning_effort != effort:
             message = "Foundry did not confirm the requested reasoning effort."
@@ -103,10 +104,10 @@ class CallSession:
     def live(self) -> bool:
         return self.spend is not None
 
-    def report(self, passed: bool | None, *, run_id: str | None = None) -> None:
+    def report(self, passed: bool | None, *, run_id: str | None = None, context: CallContext | None = None) -> None:
         if not self.live:
             return
-        ctx = self.context
+        ctx = context or self.context
         for row, start, end in self.metric_spans:
             u = row["usage"] or {}
             model_span({

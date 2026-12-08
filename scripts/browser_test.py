@@ -11,8 +11,8 @@ from playwright.sync_api import Browser, Cookie, Locator, Page, Request, Respons
 
 from app.dataset import DIRECT_ROUTING_MODE
 from app.guards import save_json
-from app.levers.model_routing import model_family
 from app.presenter import BENCHMARK_MODES
+from app.settings import LUNA_MODELS, model_family
 
 MODE_USE_CHECKS = {
     "default": "still generates each answer",
@@ -372,6 +372,29 @@ def verify_unpaired_progress(page: Page) -> None:
         "1/2 requests compared · running",
         "1/2 requests compared · incomplete",
     ]
+
+
+def verify_unavailable_luna(page: Page, config: dict) -> None:
+    preview = page.context.new_page()
+    try:
+        preview.route("**/api/config", lambda route: route.fulfill(json={**config, "mode": "live"}))
+        preview.route("**/api/status", lambda route: route.fulfill(json={
+            "mode": "live", "foundry": "error", "detail": "Luna not verified.", "prices_verified": True,
+            "ready_modes": {"prompt_caching": ["default"], "response_cache": ["fact_guarded", "naive"]},
+        }))
+        preview.goto("/")
+        preview.locator("#demo-finale > summary").click()
+        expect(preview.locator("#demo-run")).to_be_disabled()
+        preview.get_by_role("button", name="Self-Drive Mode", exact=True).click()
+        for title in ("Model routing", "Attempts & kill switch"):
+            preview.get_by_role("button", name=title, exact=True).click()
+            expect(preview.locator("#run")).to_be_disabled()
+            expect(preview.locator("#banners")).to_contain_text("Luna not verified")
+        for title in ("Prompt caching", "Response caching"):
+            preview.get_by_role("button", name=title, exact=True).click()
+            expect(preview.locator("#run")).to_be_enabled()
+    finally:
+        preview.close()
 
 
 def verify_monthly_cost(projection: Locator, result: dict, volume: int, source: str) -> None:
@@ -849,6 +872,13 @@ def main() -> None:
             verify_demo_landing(page)
             config = page.request.get("/api/config").json()
             assert config["mode"] == args.source
+            if args.source == "live":
+                readiness = page.request.get("/readyz")
+                assert readiness.ok, "Luna readiness failed. No Live comparisons were started."
+                ready = readiness.json()
+                family = config["support_small_model"]
+                assert family in LUNA_MODELS and config["invoice_model"] == family
+                assert model_family(ready["small_model_receipt"]["model"]) == family
             if args.latency_rounds:
                 verify_latency_matrix(page, config, code, args.latency_rounds, args.latency_report)
                 assert not errors, errors
@@ -875,6 +905,7 @@ def main() -> None:
             expect(page.locator("#status")).to_have_text("FAKE DATA")
             if width == 1920:
                 verify_unpaired_progress(page)
+                verify_unavailable_luna(page, config)
             for tab in config["tabs"].values():
                 for mode in tab["modes"]:
                     verify_fake_mode(page, tab["title"], mode, tab["max"], code, config["support_small_model"])

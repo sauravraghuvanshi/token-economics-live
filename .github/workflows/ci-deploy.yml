@@ -27,6 +27,9 @@ jobs:
       - run: python -m pip install -r requirements.txt -r requirements-dev.txt
       - name: Compile the deployment templates
         run: az bicep build --file infra/main.bicep --outfile "$RUNNER_TEMP/tokecon-infra.json"
+      - name: Check Luna cutover without Azure writes
+        shell: pwsh
+        run: ./tests/activate-luna.tests.ps1
       - name: Check Python and browser scripts
         shell: bash
         run: |
@@ -175,7 +178,11 @@ jobs:
                 jq -e --arg version "$WORKLOAD_VERSION" \
                   '.workload_version == $version and .mode == "live" and
                   .invoice_model == .support_small_model and
-                  (.support_small_model | IN("gpt-4.1-mini", "gpt-6-luna"))' <<<"$ready" >/dev/null; then
+                  (.support_small_model | IN("gpt-6-luna", "gpt-5.6-luna")) and
+                  (.small_model_receipt.model | ascii_downcase | sub("-[0-9]{4}-[0-9]{2}-[0-9]{2}$"; "")) == .support_small_model and
+                  .small_model_receipt.case == "mr-01" and .small_model_receipt.mode == "direct_router" and
+                  .small_model_receipt.agent == "tokecon-support-lever-luna" and
+                  (.small_model_receipt.agent_version | length > 0)' <<<"$ready" >/dev/null; then
               printf '[%s](%s) is live with verified prices, deployments, and agents. Support and invoice small model: `%s`.\n' \
                 "$WORKLOAD_VERSION" "$SITE_URL" "$(jq -r .support_small_model <<<"$ready")" >> "$GITHUB_STEP_SUMMARY"
               exit 0

@@ -10,7 +10,7 @@ async def answer(
     calls: CallSession, settings: Settings, policies: str, question: str, timestamp: str, ticket: str,
     *, deployment: str | None = None, kind: str = "chat", policies_first: bool = True,
     explicit_supported: bool = True, cache_prompt: bool = True,
-    additional: dict[str, Any] | None = None, cache_key: str | None = None,
+    additional: dict[str, Any] | None = None, cache_key: str | None = None, router_model: str | None = None,
 ) -> Reply:
     explicit = explicit_supported and settings.prompt_cache_mode == "explicit"
     messages, extra = support_prompt(
@@ -27,4 +27,4 @@ async def answer(
         body["extra_body"] = extra
     target = deployment or settings.frontier_deployment
     expected = settings.support_small_model if target == settings.active_small_deployment else FRONTIER_MODEL
-    return await calls.invoke(kind, target, body, expected_model=expected if kind == "chat" else None)
+    return await calls.invoke(kind, target, body, expected_model=expected if kind == "chat" else router_model)

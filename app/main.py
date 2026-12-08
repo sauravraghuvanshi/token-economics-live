@@ -20,7 +20,7 @@ from .guards import SpendLimit, authorized, check_access
 from .presenter import evidence
 from .pricing import PriceBook, usd
 from .runs import TABS, Demo, Run, now
-from .settings import MAX_DOCUMENT_RETRIES, ROOT, Settings
+from .settings import LUNA_MODELS, MAX_DOCUMENT_RETRIES, ROOT, Settings
 from .sse import stream
 from .status import StatusProbe
 from .telemetry import setup
@@ -58,6 +58,9 @@ def create_app(config: Settings | None = None, client: ModelClient | None = None
         try:
             settings = config or Settings()
             logging.basicConfig(level=settings.log_level)
+            if settings.configured_small_deployment and settings.configured_small_deployment != settings.active_small_deployment:
+                LOG.warning("Retired small deployment %s is disabled. Verifying %s; there is no Mini fallback.",
+                            settings.configured_small_deployment, settings.active_small_deployment)
             data = load_dataset()
             fake = settings.source == "fake"
             prices = PriceBook.load(FIXTURES / "pricing.json" if fake else settings.pricing_path,
@@ -147,13 +150,17 @@ def create_app(config: Settings | None = None, client: ModelClient | None = None
         return "ok"
 
     @api.get("/readyz")
-    async def readiness(request: Request) -> dict[str, str]:
+    async def readiness(request: Request) -> dict[str, Any]:
         probe: StatusProbe | None = request.app.state.probe
         if probe is None or not probe.live_ready:
+            if (probe and probe.demo.settings.source == "live" and probe.checked > 0 and
+                    (not probe.small_receipt or probe.demo.settings.support_small_model in probe.demo.model_mismatches)):
+                raise HTTPException(503, f"No verified {probe.demo.settings.support_small_model} receipt for routine requests. "
+                                         "Luna-dependent runs are blocked; GPT-4.1-mini is not a fallback.")
             raise HTTPException(503, "Live deployment is not ready.")
         family = probe.demo.settings.support_small_model
         return {"mode": "live", "workload_version": WORKLOAD_VERSION, "support_small_model": family,
-                "invoice_model": family}
+                "invoice_model": family, "small_model_receipt": probe.small_receipt}
 
     @api.get("/api/status")
     async def status(request: Request, code: AccessHeader = None) -> dict[str, Any]:
@@ -184,13 +191,14 @@ def create_app(config: Settings | None = None, client: ModelClient | None = None
             )
             tabs[key] = {**tab, "modes": modes, "requests": workloads,
                          "agents": {mode: {lane: [agents[k].name for k in keys]
-                                           for lane, keys in lane_keys(cfg, key, mode).items()}
+                                           for lane, keys in lane_keys(key, mode).items()}
                                     for mode in modes} if agents else {},
                          "recordings": [mode for mode in modes if demo.recordings.read(key, mode)],
                          "default": 3 if invoice else cfg.default_request_count,
                          "min": 3 if invoice else cfg.min_request_count, "max": 6 if invoice else cfg.max_request_count}
         return {"tabs": tabs, "mode": cfg.source, "workload_version": WORKLOAD_VERSION,
                 "deployments": cfg.deployments, "support_small_model": cfg.support_small_model,
+                "allowed_small_models": LUNA_MODELS,
                 "invoice_model": cfg.support_small_model,
                 "retry_attempts": {"control": cfg.safety_ceiling, "candidate": MAX_DOCUMENT_RETRIES + 1},
                 "access_code_required": cfg.source == "live" or cfg.access_code_configured,
@@ -217,6 +225,16 @@ def create_app(config: Settings | None = None, client: ModelClient | None = None
             if not lowest <= body.count <= highest:
                 raise HTTPException(422, f"Choose between {lowest} and {highest} requests.")
         probe: StatusProbe = request.app.state.probe
+        if (demo.settings.source == "live" and
+                (demo.model_mismatches or body.lever in {"model_routing", "retry_killswitch", COMBINED_LEVER})):
+            if not probe.mode_ready(body.lever, body.mode):
+                raise HTTPException(503, f"Live {body.lever} requires a verified {demo.settings.support_small_model} "
+                                         "deployment and its agents. No comparison started; Mini is not allowed.")
+            if (pending := probe.in_flight()) is not None:
+                await asyncio.shield(pending)
+                if not probe.mode_ready(body.lever, body.mode):
+                    raise HTTPException(503, "Luna readiness changed. No comparison started.")
+                idle(demo)
         return {"run_id": demo.start(body.lever, body.mode, body.count, after_probe=probe.in_flight()).id}
 
     @api.post("/api/runs/{run_id}/stop-baseline")

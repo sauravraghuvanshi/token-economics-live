@@ -17,6 +17,7 @@ const current = () => state.runs[currentKey()] || {};
 const viewSource = () => current().source || state.status?.mode || state.config?.mode;
 const busy = () => Boolean(state.active || state.starting || state.cacheWorking);
 const demoBoard = () => state.demoView && state.lever === "scoreboard";
+const modeReady = (lever, mode) => state.status?.ready_modes?.[lever]?.includes(mode) === true;
 const replayView = () => state.active?.source === "replay" || current().source === "replay" || state.boardReplay
   || (demoBoard() && state.combinedRun?.source === "replay");
 const readStored = (storage, key) => {
@@ -100,8 +101,10 @@ function statusUI() {
     label = sourceText(source);
     if (source === "replay-only") tone = "replay";
   } else {
-    tone = status?.foundry === "ok" ? "live" : "offline";
-    label = tone === "live" ? "Foundry live" : status ? "Foundry offline" : "Connecting…";
+    const ready = tab() ? modeReady(state.lever, state.mode[state.lever])
+      : demoBoard() ? modeReady("combined", "all_levers") : status?.foundry === "ok";
+    tone = ready ? "live" : "offline";
+    label = tone === "live" ? "Foundry live" : status ? "Live mode not ready" : "Connecting…";
   }
   const badge = $("status");
   if (badge.textContent !== label) badge.textContent = label;
@@ -143,10 +146,11 @@ function statusUI() {
 }
 
 function buttons() {
-  const playing = busy(), offline = state.config?.mode === "live" && state.status?.foundry !== "ok";
+  const playing = busy(), live = state.config?.mode === "live";
   const isReplayOnly = state.config?.mode === "replay-only";
   if (demoBoard()) {
     const config = state.demoData?.combined;
+    const offline = live && !modeReady("combined", "all_levers");
     $("demo-run").disabled = playing || isReplayOnly || offline || !config?.decision_configured;
     $("demo-run").title = isReplayOnly ? "This server only plays recordings." : offline ? "Foundry is unavailable."
       : config && !config.decision_configured ? "Configure a Decision deployment to run this comparison." : "";
@@ -155,6 +159,7 @@ function buttons() {
       : "No combined recording is available for this workload.";
   }
   if (!tab()) return;
+  const offline = live && !modeReady(state.lever, state.mode[state.lever]);
   $("count").disabled = playing || isReplayOnly;
   $("mode").disabled = playing;
   $("run").disabled = playing || isReplayOnly || offline;
@@ -204,7 +209,10 @@ function brief() {
       text += ` Baseline ceiling: ${state.config.retry_attempts.control} attempts per invoice.`;
     }
     if (lane === "candidate" && state.lever === "model_routing" && !replayView() && current().source !== "replay") {
-      text += ` Configured small model: ${state.config.support_small_model}.`;
+      const receipt = state.status?.small_model_receipt;
+      text += state.config.mode === "live" && receipt && modeReady(state.lever, mode)
+        ? ` Verified small model: ${receipt.model}.`
+        : ` Required small model: ${state.config.support_small_model}.`;
     }
     if (lane === "control" && state.lever === "response_cache" && state.config.prompt_cache_mode === "auto") {
       text = "Generate every answer from scratch. This deployment can still cache input tokens; check the reported usage.";
@@ -633,7 +641,7 @@ function connect(id, key, run, lever, mode, combined) {
       run.recording_source = snapshot.recording_source;
       run.baseline_stop_requested = snapshot.baseline_stop_requested;
       run.entries = [...run.results].reverse().find(row => row.lever_detail?.entries)?.lever_detail.entries;
-      if (!run.kpis) run.error = "The run ended before a summary could be saved.";
+      if (!run.kpis) run.error = snapshot.error || "The run ended before a summary could be saved.";
       finish();
     } catch (error) {
       if (!run.done && (error.status === 404 || events.readyState === EventSource.CLOSED)) {

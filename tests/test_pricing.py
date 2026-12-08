@@ -48,6 +48,10 @@ def test_luna_dated_receipt_uses_global_standard_rates_and_separate_router_fee()
         D("0.0000528"), D("0.00001024"), D("0.000256"), D("0.00006"), D("0.000504"),
     ]
     assert bill.cost == D("0.00088304")
+    older = book.bill("router", "gpt-5.6-luna-2026-07-09",
+                      Usage(prompt=3600, cached=1024, cache_write=2048, completion=120, reasoning=40))
+    assert not older.missing
+    assert older.cost == D("0.00128608")
 
 
 @pytest.mark.parametrize("kind", ["embedding", "decision", "chat"])

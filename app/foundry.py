@@ -60,6 +60,12 @@ class ModelError(RuntimeError):
         self.retries = attempts
 
 
+class ModelMismatch(ModelError):
+    def __init__(self, expected: str, actual: str):
+        super().__init__(f"Expected {expected} but Foundry reported {actual}. Check the deployed model and agent.")
+        self.expected = expected
+
+
 def retry_delay(headers: httpx.Headers, attempt: int) -> float:
     for key in ("retry-after-ms", "x-ms-retry-after-ms", "retry-after"):
         value = headers.get(key)
@@ -203,7 +209,7 @@ class LiveClient:
             schema = body.get("response_format", {}).get("json_schema", {}).get("name")
             if ctx.lane in {"control", "candidate"} and schema != "invoice_review":
                 lever = "retry_killswitch" if schema == "invoice" else ctx.lever
-                keys = lane_keys(self.settings, lever, ctx.mode)[ctx.lane]
+                keys = lane_keys(lever, ctx.mode)[ctx.lane]
                 matching = [self.agents[key] for key in keys if self.agents[key].deployment == deployment]
                 if len(matching) != 1 or matching[0].schema != body.get("response_format"):
                     raise ModelError("There is no matching Foundry agent for this lane and model.")

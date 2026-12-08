@@ -132,8 +132,8 @@ All deployments use **Global Standard** unless the region requires otherwise. De
 | Env var | Default deployment name | Model | Used by | Notes |
 |---|---|---|---|---|
 | `FRONTIER_DEPLOYMENT` | `gpt-6.1-sol` | GPT-6.1 Sol, or the newest GPT-5.6-family-or-later model available in your region | Control lane of tabs 1–3; frontier tier | Explicit cache breakpoints, `prompt_cache_options` and `cache_write_tokens` need the GPT-5.6 family or later on Standard deployments. Earlier models still cache automatically (set `PROMPT_CACHE_MODE=auto`) |
-| `SMALL_DEPLOYMENT` | `gpt-6-luna` | GPT-6-Luna (`2026-09-22`, `OpenAI`) | Routine support, Small-only, both invoice extractors and the fallback reviewer, including Combined | Verify the provider's model family even when using a custom deployment alias |
-| `SUPPORT_SMALL_DEPLOYMENT` | same deployment | GPT-6-Luna | Optional override for the **whole** small tier | Keep both aliases identical after migrating an existing host |
+| `SMALL_DEPLOYMENT` | `gpt-6-luna` | GPT-6-Luna (`2026-09-22`) or GPT-5.6-Luna (`2026-07-09`), `OpenAI` | Routine support, Small-only, both invoice extractors and the fallback reviewer, including Combined | Only the configured Luna family may answer; Mini is not a fallback |
+| `SUPPORT_SMALL_DEPLOYMENT` | same deployment | Selected Luna | Optional alias override for the **whole** small tier | Set `SMALL_MODEL_FAMILY` for a custom alias |
 | `ROUTER_DEPLOYMENT` | `model-router` | `model-router`, version `2025-11-18` | Tab 2, Foundry model router mode | Configure routing mode and a model subset (5.3). Never name any deployment `auto` |
 | `DECISION_DEPLOYMENT` | `decision-1.1` | `Microsoft-Decision-1.1`, version `1`, format `Microsoft` | Tab 2 decision router; Attempts tab reviewer | Called through the decision API, not chat completions |
 | `EMBEDDING_DEPLOYMENT` | `text-embedding-3-small` | An embeddings model | Tab 3, naive similarity mode | Only used by the trap mode |
@@ -162,7 +162,7 @@ Region: choose one region where all five deployments are available (check the Fo
 
 - Version `2025-11-18` (generally available; updated in place as models are added).
 - **Routing mode:** start with **Balanced** (default). Try **Cost** in the dry run. Changes take up to five minutes to apply.
-- **Model subset:** include GPT-6-Luna and GPT-6.1 Sol. The deployed subset may include other priced options, but the guided cost and quality pools narrow it to one family each. The app shows "price missing" for any routed model without a price.
+- **Model subset:** include the selected Luna family and GPT-6.1 Sol. The guided cost and quality pools narrow each request to one family. A response outside that family fails; genuine usage is still counted.
 - The routing fee is charged per 1M **input** tokens on every routed request, in addition to the selected model's usage.
 - Every response's `model` field names the model that actually answered (for example `gpt-5.6-luna-2026-07-09`); use it for pricing and display.
 - Claude models need their own deployment in the same resource before the router can use them; leave them out of the subset to keep setup simple.
@@ -229,6 +229,7 @@ token-economics-live/
 | `FRONTIER_DEPLOYMENT` | Yes | `gpt-6.1-sol` | Section 5.2 |
 | `SUPPORT_SMALL_DEPLOYMENT` | Optional override | `gpt-6-luna` | Set this to the staged Luna deployment to switch all small-model calls together. |
 | `SMALL_DEPLOYMENT` | Yes | `gpt-6-luna` | Shared small deployment for routing, invoice extraction, retries and fallback review. |
+| `SMALL_MODEL_FAMILY` | For a custom alias | `gpt-6-luna` or `gpt-5.6-luna` | Expected provider family, independent of deployment name. Known canonical Luna names can be inferred. |
 | `ROUTER_DEPLOYMENT` | Yes | `model-router` | Section 5.2 |
 | `DECISION_DEPLOYMENT` | Yes | `decision-1.1` | Section 5.2 |
 | `EMBEDDING_DEPLOYMENT` | Yes | `text-embedding-3-small` | Section 5.2 |
@@ -372,8 +373,8 @@ Do **not** set `temperature` or `top_p` (some reasoning models reject them). Use
 | Layout | Used by | Messages |
 |---|---|---|
 | **Customer first** (breaks the prefix) | Tab 1 control and both lanes of tab 2 Guided Foundry | `system`: `ROLE_INSTRUCTIONS` only. `user`: `"Received <ISO time> · ticket <id>\nCustomer: <message>\n\n## Policies\n\n<policies.md>"`. Guided Foundry sets explicit mode without a breakpoint on the direct baseline where supported. Do not send explicit cache controls to the router. |
-| **Customer first, no input cache** | Both lanes of tab 2 Direct dispatch | Same messages as Guided Foundry. In explicit mode send no breakpoint to either the GPT-6-Luna or GPT-6.1 Sol direct agent. |
-| **Policies first** (stable prefix) | Tab 1 candidate and both lanes of tab 2 Decision and Small-only | `system`: stable prefix. `user`: `"Customer: <message>\n\n(received <ISO time> · ticket <id>)"`. Use `prompt_cache_key = PROMPT_CACHE_KEY`. The tab 1 candidate and GPT-6-Luna calls add an explicit breakpoint and 30-minute TTL when `PROMPT_CACHE_MODE=explicit`. |
+| **Customer first, no input cache** | Both lanes of tab 2 Direct dispatch | Same messages as Guided Foundry. In explicit mode send no breakpoint to either the configured Luna or GPT-6.1 Sol direct agent. |
+| **Policies first** (stable prefix) | Tab 1 candidate and both lanes of tab 2 Decision and Small-only | `system`: stable prefix. `user`: `"Customer: <message>\n\n(received <ISO time> · ticket <id>)"`. Use `prompt_cache_key = PROMPT_CACHE_KEY`. The tab 1 candidate and Luna calls add an explicit breakpoint and 30-minute TTL when `PROMPT_CACHE_MODE=explicit`. |
 | **Policies first, no input cache** | Tab 3: baseline and candidate generation on supported GPT Standard | Same messages in both lanes, `prompt_cache_options = {mode: explicit}` without a key or breakpoint. Older models use the customer-first layout with no cache fields; report any implicit reads or writes. |
 | **Short question only** | Tab 2 classifier for both routed modes | Decision API `state` = the customer message only (no policies) |
 
@@ -399,12 +400,14 @@ Common to every tab: a title, a one-line subtitle, a mode switch, a count select
 
 ### 11.2 Tab 2 — Model routing
 
+The small tier is GPT-6-Luna by default, or GPT-5.6-Luna when that family is selected. The same choice applies to invoice extraction and fallback review in §11.4. A new small-tier run may never use GPT-4.1-mini.
+
 - **Subtitle:** "Send routine work to a cheaper model; keep hard cases on the frontier."
 - **Both lanes** use the same full policies and grading. Direct dispatch and Guided Foundry put the unique question first. For Guided Foundry, include any automatic router writes in candidate spend; withhold the verdict if either lane reads cached input or the direct baseline writes it. Pre-RAG and Small-only retain the stable policy-first layout.
 - **Control (all modes):** frontier model for every request.
-- **Mode A, Foundry Model Router:** classify the question before adding policies. A confident routine result restricts the configured router to GPT-6-Luna; harder or uncertain questions keep the baseline's GPT-6.1 Sol in the quality pool. Pass the preview `routing_config` to the published router agent. Verify the returned mode and actual `response.model`, and include both the classifier and routing fees.
-- **Mode B, Decision router (pre-RAG):** candidate first sends only the customer message to Microsoft-Decision-1.1 with one `choice` question (Appendix C.3). If the choice is `small` with probability ≥ `DECISION_CONFIDENCE_MIN`, GPT-6-Luna answers; otherwise the frontier model answers. Both answer with the full policies prefix attached. Show `tier · 98% conf · 45 tok classified · $…`.
-- **Mode C, Small model for all (the trap):** candidate always uses GPT-6-Luna. Check whether lower token prices also lower cost per accepted outcome; do not assume a quality drop.
+- **Mode A, Foundry Model Router:** classify the question before adding policies. A confident routine result restricts the configured router to the selected Luna family; harder or uncertain questions keep the baseline's GPT-6.1 Sol in the quality pool. Pass the preview `routing_config` to the published router agent. Verify the returned mode and actual `response.model`, and include both the classifier and routing fees.
+- **Mode B, Decision router (pre-RAG):** candidate first sends only the customer message to Microsoft-Decision-1.1 with one `choice` question (Appendix C.3). If the choice is `small` with probability ≥ `DECISION_CONFIDENCE_MIN`, Luna answers; otherwise the frontier model answers. Both answer with the full policies prefix attached. Show `tier · 98% conf · 45 tok classified · $…`.
+- **Mode C, Small model for all (the trap):** candidate always uses the selected Luna family. Check whether lower token prices also lower cost per accepted outcome; do not assume a quality drop.
 - **Mode D, Decision router · direct dispatch (default):** classify the short question once, then call the pinned Luna or frontier answer agent directly using the same confidence gate as Mode B. Hard or uncertain requests keep the same frontier model as the baseline. Keep inputs fresh in both lanes and withhold the savings verdict if either reports cache reads or writes. Include classifier and generator time and cost, with no Model Router fee. Preserve older model receipts without using them as current routing benchmarks.
 - **KPIs:** Control cost per accepted · Candidate cost per accepted · Change in cost per accepted (%) · Route mix and accepted (for example `3 small / 2 frontier · 4/5 pass`).
 - **Row:** a badge with the request category (Routine, Multi-policy, Trap, Deep reasoning), model chips, `in / out` tokens, router fee or decision confidence, cost, pass or miss, and a small "expected tier: frontier" hint.
@@ -467,7 +470,7 @@ are excluded.
 | Method and path | Auth | Purpose |
 |---|---|---|
 | `GET /healthz` | none | Returns `ok` (App Service health check); no Azure calls |
-| `GET /readyz` | none | Returns the Live workload version when the cached startup checks confirm Ready; otherwise 503. No Azure calls |
+| `GET /readyz` | none | Returns the cached Live workload version, the selected Luna family and the verified routine invoice-date receipt (provider model, agent/version, timestamp). Returns 503 until verified. Polling does not trigger inference. |
 | `GET /api/status` | none | `{mode: live|fake|replay-only, foundry: ok|error, detail, deployments: {name: ok|error}, prices_verified, verified_on, missing_prices: [...]}`. Checks each deployment with the cheapest possible call, cached for 60 s |
 | `GET /api/config` | none | Tabs, modes, request lists (id, text, language, category), count limits, deployment names, sanitised price table |
 | `POST /api/runs` | `X-Demo-Code` | Body `{lever, mode, count}` → `{run_id}`. Rejects with 409 if a run is active and 429 if the spend guard is reached |

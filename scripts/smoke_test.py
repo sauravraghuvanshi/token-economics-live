@@ -13,7 +13,7 @@ import httpx
 
 from app.agents import catalog
 from app.dataset import DIRECT_ROUTING_MODE, WORKLOAD_VERSION, load_dataset
-from app.settings import SUPPORT_SMALL_MODEL, Settings, model_family
+from app.settings import LUNA_MODELS, SUPPORT_SMALL_MODEL, Settings, model_family
 
 MODEL_KINDS = {"chat", "router", "embedding", "decision"}
 INVOICES = {row.id: row.expected for row in load_dataset().invoices}
@@ -286,10 +286,11 @@ def main():
             raise SystemExit("The app is not serving the expected workload release.")
         deployments = config["deployments"]
         expected = set(deployments.values())
-        settings = Settings(small_deployment=deployments["small"], support_small_deployment=None)
+        family = config["support_small_model"]
+        if family not in LUNA_MODELS or config["invoice_model"] != family:
+            raise SystemExit("Live and synthetic comparisons require the same approved Luna family for support and invoices.")
+        settings = Settings(small_deployment=deployments["small"], support_small_deployment=None, small_model_family=family)
         expected_agents = {spec.name for spec in catalog(settings).values()}
-        if not (config["invoice_model"] == config["support_small_model"] == settings.support_small_model):
-            raise SystemExit("Support and invoice configuration must agree on the small model family.")
         if opts.source == "live" and (
             len(expected) != len(settings.deployments) or set(status["deployments"]) != expected
             or set(status.get("agents", {})) != expected_agents
