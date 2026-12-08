@@ -14,7 +14,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 ROOT = Path(__file__).resolve().parents[1]
 MAX_DOCUMENT_RETRIES = 2
 SUPPORT_SMALL_MODEL = "gpt-6-luna"
-LUNA_MODELS = (SUPPORT_SMALL_MODEL, "gpt-5.6-luna")
+LUNA_VERSIONS = {SUPPORT_SMALL_MODEL: "2026-09-22", "gpt-5.6-luna": "2026-07-09"}
+LUNA_MODELS = tuple(LUNA_VERSIONS)
 LEGACY_SMALL_MODEL = "gpt-4.1-mini"
 FRONTIER_MODEL = "gpt-6.1-sol"
 

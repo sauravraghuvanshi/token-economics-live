@@ -2,11 +2,13 @@
 
 import asyncio
 import os
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 import httpx
 import openai
@@ -20,7 +22,7 @@ from azure.identity.aio import (
 from openai import AsyncOpenAI
 
 from .agents import AgentSpec, active_version, catalog, lane_keys
-from .settings import Settings
+from .settings import Settings, valid_project_endpoint
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,11 @@ class Reply:
     sent: dict[str, Any] | None = None
     routing_mode: str | None = None
     reasoning_effort: str | None = None
+    deployment_model: str | None = None
+
+    @property
+    def effective_model(self) -> str:
+        return self.deployment_model or self.model
 
 
 class ModelClient(Protocol):
@@ -61,8 +68,9 @@ class ModelError(RuntimeError):
 
 
 class ModelMismatch(ModelError):
-    def __init__(self, expected: str, actual: str):
-        super().__init__(f"Expected {expected} but Foundry reported {actual}. Check the deployed model and agent.")
+    def __init__(self, expected: str, actual: str, detail: str = ""):
+        super().__init__(f"Expected {expected} but Foundry reported {actual}. "
+                         + (detail or "Check the deployed model and agent."))
         self.expected = expected
 
 
@@ -166,6 +174,39 @@ class LiveClient:
         self.project = settings.foundry_project_endpoint.rstrip("/")
         self.agents = catalog(settings)
         self.versions: dict[str, str] = {}
+
+    async def deployment_model(self, alias: str, *, project_call: bool) -> str:
+        if not valid_project_endpoint(self.project) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}", alias):
+            raise ModelError("Invalid project endpoint or deployment alias for model verification.")
+        if not project_call:
+            host = urlsplit(self.project).hostname or ""
+            account = host.removesuffix(".services.ai.azure.com")
+            if urlsplit(self.settings.azure_openai_base_url).hostname not in {host, f"{account}.openai.azure.com"}:
+                raise ModelError("The inference endpoint and the project deployment are on different accounts.")
+        try:
+            token = await self.project_token()
+            response = await self.http.get(
+                f"{self.project}/deployments/{alias}", params={"api-version": "v1"},
+                headers={"Authorization": f"Bearer {token}", "Cache-Control": "no-cache"}, timeout=10,
+            )
+            response.raise_for_status()
+            data = response.json()
+        except httpx.HTTPStatusError as exc:
+            raise ModelError(f"Deployment metadata for '{alias}' returned HTTP {exc.response.status_code}.") from None
+        except (httpx.RequestError, AzureError, ValueError):
+            raise ModelError(f"Could not read Foundry deployment metadata for '{alias}'.") from None
+        if not isinstance(data, dict):
+            raise ModelError(f"Foundry returned invalid deployment metadata for '{alias}'.")
+        if not project_call and data.get("connectionName") and data["connectionName"] != account:
+            raise ModelError("Cannot verify a direct account response against a deployment from another connection.")
+        name, version, sku = data.get("modelName"), data.get("modelVersion"), data.get("sku")
+        if (data.get("type") != "ModelDeployment" or data.get("name") != alias
+                or str(data.get("modelPublisher")).casefold() != "openai"
+                or not isinstance(sku, dict) or sku.get("name") != "GlobalStandard"
+                or not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name)
+                or not isinstance(version, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", version)):
+            raise ModelError(f"Foundry did not confirm the alias, publisher, model version and GlobalStandard SKU for '{alias}'.")
+        return f"{name.lower()}-{version}"
 
     async def agent_version(self, spec: AgentSpec) -> str:
         if spec.name in self.versions:

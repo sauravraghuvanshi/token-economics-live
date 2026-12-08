@@ -421,22 +421,33 @@ async def test_readiness_rejects_a_router_still_returning_mini(tmp_path):
 ])
 async def test_luna_readiness_requires_both_invoice_agents_to_return_luna(tmp_path, monkeypatch, wrong_lane, family):
     cfg = Settings(foundry_mode="live", data_dir=tmp_path, support_small_deployment="deployed-luna",
-                   small_model_family=family, azure_openai_base_url="https://example.openai.azure.com/openai/v1/")
+                   small_model_family=family, azure_openai_base_url="https://example.openai.azure.com/openai/v1/",
+                   foundry_project_endpoint="https://example.services.ai.azure.com/api/projects/demo")
     agents = catalog(cfg)
     fake = FakeClient(cfg)
     invoices = {}
+    version = {"gpt-6-luna": "2026-09-22", "gpt-5.6-luna": "2026-07-09"}[family]
+
+    def metadata(request):
+        assert request.method == "GET" and request.url.path == "/api/projects/demo/deployments/deployed-luna"
+        assert request.url.params["api-version"] == "v1" and request.headers["Authorization"] == "Bearer mock-token"
+        return httpx.Response(200, json={"name": "deployed-luna", "type": "ModelDeployment", "modelPublisher": "OpenAI",
+                                         "modelName": family, "modelVersion": version, "sku": {"name": "GlobalStandard"}})
 
     async def invoke(kind, deployment, body, ctx):
         reply = await fake.invoke(kind, deployment, body, ctx)
         if body.get("response_format") == EXTRACT_SCHEMA:
             invoices[ctx.lane] = deployment
-            return replace(reply, model="gpt-4.1-2025-04-14" if ctx.lane == wrong_lane else family)
+            return replace(reply, model="gpt-4.1-2025-04-14" if ctx.lane == wrong_lane else deployment,
+                           agent=agents["invoice-baseline" if ctx.lane == "control" else "invoice-lever"].name,
+                           agent_version="1", response_id=f"resp_invoice_{ctx.lane}")
         if kind == "chat" and ctx.lever == "model_routing":
             assert ctx.mode == DIRECT_ROUTING_MODE and ctx.request_id == "mr-01"
-            return replace(reply, agent="tokecon-support-lever-luna", agent_version="2", response_id="resp_routine")
+            return replace(reply, model=deployment, agent="tokecon-support-lever-luna", agent_version="2",
+                           response_id="resp_routine")
         return reply
 
-    async with mock_foundry(cfg, lambda _: pytest.fail("Unexpected network request")) as live:
+    async with mock_foundry(cfg, metadata) as live:
         live.versions.update({spec.name: "1" for spec in agents.values()})
         monkeypatch.setattr(live, "invoke", invoke)
         probe = StatusProbe(Demo(cfg, load_dataset(), PriceBook.load(cfg.pricing_path), live), None)
@@ -445,7 +456,71 @@ async def test_luna_readiness_requires_both_invoice_agents_to_return_luna(tmp_pa
     assert probe.live_ready is (wrong_lane is None)
     if wrong_lane is not None:
         assert f"Expected {family} but Foundry reported gpt-4.1" in probe.detail
-    assert probe.small_receipt["model"] == family and probe.small_receipt["case"] == "mr-01"
+    assert probe.small_receipt["model"] == f"{family}-{version}" and probe.small_receipt["case"] == "mr-01"
+    assert probe.small_receipt["reported_model"] == "deployed-luna"
+    assert probe.small_receipt["model_source"] == "foundry_project_deployment" and not probe.demo.missing
+
+
+@pytest.mark.parametrize(("fault", "known_cost"), [
+    ({}, "0.00027"), ({"modelName": "gpt-4.1-mini", "modelVersion": "2025-04-14"}, "0.001032"),
+    ({"modelVersion": "2026-09-01"}, "0.00027"), ({"name": "another-slot"}, None),
+    ({"sku": {"name": "DataZoneStandard"}}, None), ({"modelPublisher": "Other"}, None), (403, None),
+])
+async def test_alias_echo_needs_same_project_model_metadata_and_retains_paid_evidence(tmp_path, fault, known_cost):
+    cfg = Settings(foundry_mode="live", data_dir=tmp_path, support_small_deployment="tokecon-luna",
+                   foundry_project_endpoint="https://example.services.ai.azure.com/api/projects/demo",
+                   azure_openai_base_url="https://example.openai.azure.com/openai/v1/")
+    methods = []
+
+    def respond(request):
+        methods.append(request.method)
+        if request.method == "GET":
+            assert request.url.path.endswith("/deployments/tokecon-luna")
+            return (httpx.Response(fault) if isinstance(fault, int) else httpx.Response(200, json={
+                "name": "tokecon-luna", "type": "ModelDeployment", "modelName": "gpt-6-luna",
+                "modelVersion": "2026-09-22", "modelPublisher": "OpenAI", "sku": {"name": "GlobalStandard"}, **fault,
+            }))
+        sent = json.loads(request.content)
+        return httpx.Response(200, json={"id": "resp_paid", "agent_reference": sent["agent_reference"],
+                                         "model": "tokecon-luna", "status": "completed",
+                                         "usage": {"input_tokens": 2100, "output_tokens": 120}})
+
+    spend = SpendWindow(tmp_path / "spend.json", Decimal(2))
+    async with mock_foundry(cfg, respond) as live:
+        live.versions["tokecon-support-lever-luna"] = "1"
+        calls = CallSession(live, PriceBook.load(cfg.pricing_path), CallContext("model_routing", "small_all", "candidate", "mr-01"), spend)
+        if fault:
+            with pytest.raises(ModelError, match="Expected gpt-6-luna"):
+                await route(calls, cfg, "policy", "question", "now", "ticket")
+            assert "output" not in calls.calls[0] and calls.calls[0]["error"]
+        else:
+            reply, detail = await route(calls, cfg, "policy", "question", "now", "ticket")
+            assert reply.model == "tokecon-luna" and detail["answer_model"] == "gpt-6-luna-2026-09-22"
+            assert calls.calls[0]["deployment_model"] == detail["answer_model"]
+    row, = calls.calls
+    assert methods == ["POST", "GET"] and row["response_model"] == "tokecon-luna"
+    assert row["raw_usage"]["input_tokens"] == 2100 and row["foundry_response_id"] == "resp_paid"
+    assert [cost for _, cost in spend.entries] == [row["cost_usd"]]
+    assert (Decimal(row["cost_usd"]) if row["cost_usd"] is not None else None) == (
+        Decimal(known_cost) if known_cost is not None else None
+    )
+
+
+async def test_account_reviewer_cannot_resolve_its_alias_against_another_account(tmp_path, monkeypatch):
+    cfg = Settings(data_dir=tmp_path, support_small_deployment="tokecon-luna",
+                   foundry_project_endpoint="https://project-account.services.ai.azure.com/api/projects/demo",
+                   azure_openai_base_url="https://another-account.openai.azure.com/openai/v1/")
+    fake = FakeClient(cfg)
+
+    async def invoke(kind, deployment, body, ctx):
+        return replace(await fake.invoke(kind, deployment, body, ctx), model=deployment)
+
+    async with mock_foundry(cfg, lambda _: pytest.fail("Must not use another account's metadata")) as live:
+        monkeypatch.setattr(live, "invoke", invoke)
+        calls = CallSession(live, PriceBook.load(cfg.pricing_path), CallContext("retry_killswitch", "guardrails", "candidate", "inv-01"), None)
+        with pytest.raises(ModelError, match="different accounts"):
+            await calls.invoke("chat", "tokecon-luna", {"messages": []}, expected_model="gpt-6-luna")
+        assert calls.calls[0]["raw_usage"] and calls.calls[0]["cost_usd"] is None
 
 
 @pytest.mark.parametrize("wrong_call", ["invoice", "invoice_review", None])

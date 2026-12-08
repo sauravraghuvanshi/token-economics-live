@@ -75,7 +75,7 @@ def validate_run(client, lever, mode, count, source, check_stories, safety_check
         elif any(value != sum(c["usage"][key] for c in row["calls"]) for key, value in row["totals"]["tokens"].items()):
             failures.append(f"{row['request_id']} {row['lane']}: row tokens do not match call usage.")
         if lever == "retry_killswitch" and any(
-            model_family(call.get("response_model") or "") != support_small_model for call in row["calls"]
+            model_family(call.get("deployment_model") or call.get("response_model") or "") != support_small_model for call in row["calls"]
             if call["kind"] == "chat"
         ):
             failures.append(f"{row['request_id']} {row['lane']}: invoice receipt did not confirm {support_small_model}.")

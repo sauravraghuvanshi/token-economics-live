@@ -82,7 +82,7 @@ async def route(calls: CallSession, cfg: Settings, policies: str, text: str, tim
                          explicit_supported=explicit_supported,
                          router_model=router_pool(cfg, router_mode)[0] if router_mode else None,
                          additional=router_controls(cfg, router_mode) if router_mode else None, cache_key=cache_key)
-    detail["answer_model"] = reply.model
+    detail["answer_model"] = reply.effective_model
     if router_mode:
         confirm_router_selection(cfg, reply, router_mode)
         detail.update(router_mode=reply.routing_mode, eligible_models=router_pool(cfg, router_mode),

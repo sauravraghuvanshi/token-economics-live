@@ -170,7 +170,7 @@ function laneCard(row, name, scale, lever, phase, openInspect) {
   const tokens = t.tokens || {};
   const cacheHit = d.cache_action === "hit";
   const actualModels = d.answer_model ? [d.answer_model]
-    : [...new Set(calls.map(c => c.response_model || c.deployment).filter(Boolean))];
+    : [...new Set(calls.map(c => c.deployment_model || c.response_model || c.deployment).filter(Boolean))];
   if (d.answered_by && !cacheHit && !actualModels.includes(d.answered_by)) actualModels.unshift(d.answered_by);
   const modelText = cacheHit ? "No answer model called" : actualModels.join(" · ") || "No model reported";
   const head = el("div", null, "lane-head");
@@ -303,7 +303,7 @@ export function inspect(row, lane, question, prefixCount, source, sourceLabel, r
   for (const [i, call] of calls.entries()) {
     const article = el("article", null, "inspect-call");
     const heading = el("h3", `${i + 1}. ${kinds[call.kind] || call.kind}`);
-    if (call.response_model || call.deployment) heading.append(" · ", el("code", call.response_model || call.deployment));
+    if (call.response_model || call.deployment) heading.append(" · ", el("code", call.deployment_model || call.response_model || call.deployment));
     article.append(heading);
     const agent = agentLine("Foundry agent", [call.foundry_agent]);
     if (agent) article.append(agent);
@@ -318,6 +318,10 @@ export function inspect(row, lane, question, prefixCount, source, sourceLabel, r
     };
     addID("Agent version", call.foundry_agent_version);
     addID("Foundry response ID", call.foundry_response_id);
+    if (call.deployment_model) {
+      addID("Model field returned by Foundry (deployment alias)", call.response_model);
+      addID("Model and version verified from the Foundry deployment", call.deployment_model);
+    }
     addID("Routing mode reported", call.routing_mode);
     const input = call.sent?.messages || call.sent?.input;
     for (const message of Array.isArray(input) ? input.filter(item => item?.role) : []) {

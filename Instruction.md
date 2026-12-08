@@ -470,7 +470,7 @@ are excluded.
 | Method and path | Auth | Purpose |
 |---|---|---|
 | `GET /healthz` | none | Returns `ok` (App Service health check); no Azure calls |
-| `GET /readyz` | none | Returns the cached Live workload version, the selected Luna family and the verified routine invoice-date receipt (provider model, agent/version, timestamp). Returns 503 until verified. Polling does not trigger inference. |
+| `GET /readyz` | none | Returns the cached Live workload version, the selected Luna family and the verified routine invoice-date receipt (model, agent/version, timestamp). Returns 503 until verified. Polling does not trigger inference. |
 | `GET /api/status` | none | `{mode: live|fake|replay-only, foundry: ok|error, detail, deployments: {name: ok|error}, prices_verified, verified_on, missing_prices: [...]}`. Checks each deployment with the cheapest possible call, cached for 60 s |
 | `GET /api/config` | none | Tabs, modes, request lists (id, text, language, category), count limits, deployment names, sanitised price table |
 | `POST /api/runs` | `X-Demo-Code` | Body `{lever, mode, count}` → `{run_id}`. Rejects with 409 if a run is active and 429 if the spend guard is reached |
@@ -481,6 +481,16 @@ are excluded.
 | `POST /api/cache/ask` | `X-Demo-Code` | Body `{question, mode}`; returns hit or miss, key, answer, cost (not graded) |
 | `GET /api/scoreboard` | none | Latest run per lever and mode |
 | `GET /api/demo` | none | Demo benchmarks, measured-run history in Live mode, and combined workload/recording availability |
+
+Azure can return the deployment alias in the `model` field of a direct Luna
+response. Keep that raw value in `calls[].response_model`. Only if it matches
+the requested small deployment exactly, read its [Foundry project deployment metadata](https://learn.microsoft.com/rest/api/microsoft-foundry/aiproject#deployments)
+and verify the publisher, model, pinned version and pricing SKU. Use the
+verified `deployment_model` for grading the model identity and pricing the
+actual usage; don't use the configured family as evidence. The readiness
+receipt exposes both `model` (verified identity) and, for an alias echo,
+`reported_model` (raw field) with `model_source: foundry_project_deployment`.
+Never infer the router's selected model from a router deployment alias.
 
 ### 13.2 Event stream
 

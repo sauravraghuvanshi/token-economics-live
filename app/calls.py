@@ -1,14 +1,14 @@
 """Collect usage, measurements and cost for every paid call, including intermediate roles."""
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any
 
-from .foundry import CallContext, ModelClient, ModelError, ModelMismatch, Reply, with_retry
+from .foundry import CallContext, LiveClient, ModelClient, ModelError, ModelMismatch, Reply, with_retry
 from .guards import SpendWindow
-from .pricing import PriceBook, usd
-from .settings import model_family
+from .pricing import Bill, PriceBook, usd
+from .settings import LUNA_VERSIONS, model_family
 from .telemetry import model_span
 from .usage import Usage
 
@@ -41,6 +41,19 @@ class CallSession:
             if self.spend is not None and error.status not in {400, 401, 403, 404, 429}:
                 self.spend.record(None)
             raise
+        mismatch: ModelMismatch | None = None
+        # A direct Azure response may report the deployment alias. A router alias is never proof of its selection.
+        if (expected_model in LUNA_VERSIONS and kind == "chat" and isinstance(self.client, LiveClient)
+                and deployment == reply.model == self.client.settings.active_small_deployment
+                and model_family(reply.model) not in LUNA_VERSIONS):
+            try:
+                identity = await self.client.deployment_model(deployment, project_call=reply.agent is not None)
+            except ModelError as error:
+                mismatch = ModelMismatch(expected_model, reply.model, str(error))
+            else:
+                reply = replace(reply, deployment_model=identity)
+                if identity != f"{expected_model}-{LUNA_VERSIONS[expected_model]}":
+                    mismatch = ModelMismatch(expected_model, reply.model, f"Azure deployment metadata identifies {identity}.")
         end = time.time_ns()
         row = {**sent, "response_model": reply.model, "raw_usage": reply.usage,
                "x_request_id": reply.request_id, "transport_retries": retries,
@@ -53,6 +66,8 @@ class CallSession:
             row["routing_mode"] = reply.routing_mode
         if reply.reasoning_effort is not None:
             row["reasoning_effort"] = reply.reasoning_effort
+        if reply.deployment_model is not None:
+            row["deployment_model"] = reply.deployment_model
         try:
             usage = Usage.normalise(kind, reply.usage)
         except ValueError as exc:
@@ -61,15 +76,17 @@ class CallSession:
             if self.spend is not None:
                 self.spend.record(None)
             raise ModelError(str(exc)) from None
-        bill = self.prices.bill(kind, reply.model, usage)
+        bill = (Bill(None, [], []) if mismatch is not None and reply.deployment_model is None
+                else self.prices.bill(kind, reply.effective_model, usage))
         self.calls.append({**row, "usage": usage.json(), "cost_usd": usd(bill.cost),
                            "calculation": bill.lines, "missing_prices": bill.missing,
                            "output": reply.result if kind != "embedding" else "Embedding vector omitted"})
         self.metric_spans.append((self.calls[-1], start, end))
         if self.spend is not None:
             self.spend.record(bill.cost)
-        if expected_model is not None and model_family(reply.model) != expected_model:
+        if mismatch is None and expected_model is not None and model_family(reply.effective_model) != expected_model:
             mismatch = ModelMismatch(expected_model, reply.model)
+        if mismatch is not None:
             self.calls[-1]["error"] = str(mismatch)
             self.calls[-1].pop("output", None)
             raise mismatch
@@ -113,6 +130,7 @@ class CallSession:
             model_span({
                 "lever": ctx.lever, "mode": ctx.mode, "lane": ctx.lane, "run_id": run_id, "request_id": ctx.request_id,
                 "deployment": row["deployment"], "response_model": row.get("response_model"),
+                "deployment_model": row.get("deployment_model"),
                 "foundry_agent": row.get("foundry_agent"),
                 "foundry_agent_version": row.get("foundry_agent_version"),
                 "foundry_response_id": row.get("foundry_response_id"),

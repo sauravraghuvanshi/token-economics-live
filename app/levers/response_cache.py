@@ -138,7 +138,7 @@ class ResponseCache:
             if key is not None and display is not None:
                 detail |= {"cache_action": "miss", "key": display}
                 if len(bucket) < 40 and parse_answer(result) is not None:
-                    entry = Entry(f"#{len(bucket) + 1:02}", key, display, text, result, reply.model, vector)
+                    entry = Entry(f"#{len(bucket) + 1:02}", key, display, text, result, reply.effective_model, vector)
                     bucket.append(entry)
                     detail |= {"cache_action": "store", "entry": entry.id}
         detail["entries"] = [e.public() for e in bucket]

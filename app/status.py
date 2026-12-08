@@ -52,12 +52,14 @@ class StatusProbe:
             calls = self.demo.session(CallContext("model_routing", mode, "candidate", request.id))
             try:
                 reply, detail = await route(calls, cfg, self.demo.data.policies, request.text, now(), str(uuid4()))
-                if (detail["tier"] != "small" or model_family(reply.model) != cfg.support_small_model
+                if (detail["tier"] != "small" or model_family(reply.effective_model) != cfg.support_small_model
                         or reply.agent != "tokecon-support-lever-luna" or not reply.agent_version
                         or not reply.response_id or grade(str(reply.result), request.expect)):
                     raise ModelError("The routine request was not answered correctly by the selected Luna agent.")
-                receipt = {"model": reply.model, "agent": reply.agent, "agent_version": reply.agent_version,
+                receipt = {"model": reply.effective_model, "agent": reply.agent, "agent_version": reply.agent_version,
                            "mode": mode, "case": request.id, "checked_at": now()}
+                if reply.deployment_model is not None:
+                    receipt.update(reported_model=reply.model, model_source="foundry_project_deployment")
                 return (name, "ok", "")
             except (ModelError, SpendLimit) as error:
                 return (name, "error", f"Luna not verified: {error}")

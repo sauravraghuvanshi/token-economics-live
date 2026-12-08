@@ -204,8 +204,10 @@ Luna deployment (GPT-6-Luna by default) instead. For custom aliases, set
 `SMALL_MODEL_FAMILY` to the actual Luna family.
 
 After [staging and switching the deployment](docs/operator-guide.md#upgrade-an-existing-demo-to-gpt-6-luna),
-check `/readyz`. `small_model_receipt.model` is the model **returned by Foundry**
-on the invoice-date question, not the configured alias. If Luna isn't verified,
+check `/readyz`. `small_model_receipt.model` is the verified model on the
+invoice-date question. If Foundry echoes the deployment alias, `reported_model`
+retains it and `model_source` identifies the Foundry deployment readback used
+to verify the underlying model and version. If Luna isn't verified,
 new Luna-dependent runs return HTTP 503; independently verified frontier-only
 modes, history and replays remain available. Historical Mini receipts keep
 their original model and prices.
