@@ -210,7 +210,7 @@ function brief() {
     }
     if (lane === "candidate" && state.lever === "model_routing" && !replayView() && current().source !== "replay") {
       if (["direct_router", "foundry_router"].includes(mode) && state.config.routing_answer_profile === "adaptive") {
-        text += " The route also sets reasoning effort: none for routine lookups and low for frontier answers. The baseline uses its usual model defaults. Both use the published answer format.";
+        text += " Both lanes get the full question and policies. Only the routed lane adds a writing instruction: one cited sentence for a lookup, a short cited answer per action for harder cases. The models keep their own reasoning settings.";
       }
       const receipt = state.status?.small_model_receipt;
       text += state.config.mode === "live" && receipt && modeReady(state.lever, mode)

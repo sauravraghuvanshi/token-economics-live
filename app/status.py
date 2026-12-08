@@ -13,7 +13,7 @@ from .dataset import COMBINED_LEVER, COMBINED_MODE, DIRECT_ROUTING_MODE
 from .foundry import CallContext, LiveClient, ModelError
 from .grading import grade, parse_answer
 from .guards import SpendLimit
-from .levers.model_routing import answer_controls, confirm_router_selection, route, router_controls
+from .levers.model_routing import ANSWER_GUIDES, confirm_router_selection, route, router_controls
 from .levers.retry_killswitch import EXTRACTOR, REVIEW_SCHEMA, Extraction
 from .prompts import ANSWER_SCHEMA, EXTRACT_SCHEMA
 from .runs import TABS, Demo, now
@@ -62,8 +62,10 @@ class StatusProbe:
                            "mode": mode, "case": request.id, "checked_at": now()}
                 if reply.deployment_model is not None:
                     receipt.update(reported_model=reply.model, model_source="foundry_project_deployment")
-                if detail.get("answer_profile") == "adaptive" and reply.reasoning_effort:
-                    receipt.update(answer_profile="adaptive", reasoning_effort=reply.reasoning_effort)
+                if detail.get("answer_guide"):
+                    receipt.update(answer_profile=detail["answer_profile"], answer_guide=detail["answer_guide"])
+                if reply.reasoning_effort:
+                    receipt["reasoning_effort"] = reply.reasoning_effort
                 if reply.verbosity:
                     receipt["verbosity"] = reply.verbosity
                 timing = {stage: sum(c["latency_ms"] for c in calls.calls if c["kind"] == kind)
@@ -103,7 +105,9 @@ class StatusProbe:
                 body = {"messages": [{"role": "user", "content": 'Return "OK", no policy IDs and decision "inform".'}],
                         "response_format": ANSWER_SCHEMA}
                 if role == "router":
-                    body["extra_body"] = {**router_controls(cfg, "cost"), **answer_controls(cfg, small=True)}
+                    body["extra_body"] = router_controls(cfg, "cost")
+                    if cfg.routing_answer_profile == "adaptive":
+                        body["messages"].append({"role": "user", "content": ANSWER_GUIDES["small"]})
             else:
                 body = {"messages": [{"role": "user", "content": "Reply OK."}], "max_completion_tokens": 16}
             try:

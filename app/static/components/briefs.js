@@ -54,7 +54,7 @@ export const experiments = {
   direct_router: {
     when: "Choose this for fresh inputs: the ticket comes before the policies. Decision sends confident routine questions straight to the small model and the rest to the frontier model, without a second router.",
     change: "Classify once, then call the selected Foundry agent directly: the small model for confident routine requests, GPT-6.1 Sol for hard or uncertain ones. There is no second model-router step.",
-    watch: "Compare choosing time with answer time. Inspect the returned model and reasoning effort; a cheaper model is not automatically faster.",
+    watch: "Compare choosing time with answer time and check the output tokens. A shorter accepted answer can save generation time; a cheaper model is not automatically faster.",
     steps: [
       "Send only the question to Decision. Choose the small model only when the recommendation meets the confidence threshold.",
       "Call the selected version-pinned agent directly with the full policies. Put unique ticket text first in both lanes and disable input caching where the model supports it.",

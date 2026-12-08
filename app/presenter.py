@@ -51,7 +51,7 @@ def benchmark_keys(cfg: Settings, prices: PriceBook) -> dict[str, str]:
         **dict.fromkeys(BENCHMARK_MODES, common),
         "prompt_caching": f"{common}:reasoning-low" if cfg.prompt_cache_reasoning_effort == "low" else common,
         "model_routing": routing, "retry_killswitch": invoices, COMBINED_LEVER: invoices,
-        **({f"model_routing/{mode}": f"{routing}:adaptive-effort-v2" for mode in PROFILE_ROUTING_MODES}
+        **({f"model_routing/{mode}": f"{routing}:concise-tier-guides-v1" for mode in PROFILE_ROUTING_MODES}
            if cfg.routing_answer_profile == "adaptive" else {}),
     }
 

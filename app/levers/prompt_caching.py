@@ -11,6 +11,7 @@ async def answer(
     *, deployment: str | None = None, kind: str = "chat", policies_first: bool = True,
     explicit_supported: bool = True, cache_prompt: bool = True,
     additional: dict[str, Any] | None = None, cache_key: str | None = None, router_model: str | None = None,
+    answer_guide: str | None = None,
 ) -> Reply:
     explicit = explicit_supported and settings.prompt_cache_mode == "explicit"
     messages, extra = support_prompt(
@@ -22,6 +23,8 @@ async def answer(
         extra = {"prompt_cache_options": {"mode": "explicit"}}
     if additional:
         extra.update(additional)
+    if answer_guide:
+        messages.append({"role": "user", "content": answer_guide})
     body = {"messages": messages, "response_format": ANSWER_SCHEMA, "max_completion_tokens": 600}
     if extra:
         body["extra_body"] = extra

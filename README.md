@@ -107,10 +107,11 @@ Combined comparison** and run the full batch.
 | Tight kill switch | Limiting spend matters more than recovery. Within the three-attempt maximum, stop after a failure on repeated evidence, the token budget or the spend cap. The paid attempt can cross the cap. |
 
 Direct dispatch and Guided pools default to an **adaptive answer profile**:
-Luna answers routine questions without a reasoning budget; Sol uses low
-reasoning on hard or uncertain questions. The published agents retain their
-text configuration. The frontier-only baseline retains its usual defaults. Both lanes
-keep the same full prompt, output schema, token ceiling and quality checks.
+Luna is asked to answer a routine lookup in one cited sentence; Sol is asked
+to give a short cited answer for each action in hard or uncertain requests.
+Both lanes receive the same complete policies and customer question. Only the
+routed lane adds writing guidance. The published reasoning settings, strict
+output schema, token ceiling and quality checks are unchanged.
 The history reports full per-input latency, including the classifier. A cheaper
 batch is not necessarily faster. To isolate model selection alone, set
 `ROUTING_ANSWER_PROFILE=model_only`.

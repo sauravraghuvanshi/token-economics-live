@@ -48,10 +48,10 @@ def synthetic_stream(mode, family):
             if lane == "candidate":
                 decision = call("decision", "microsoft-decision-1.1", 1, {"state": case.text})
                 calls.insert(0, decision)
-                effort = "none" if small else "low"
-                answer.update(reasoning_effort=effort, verbosity="medium")
-                answer["sent"].update(reasoning={"effort": effort})
-                detail.update(answer_profile="adaptive", classification_cost_usd=decision["cost_usd"])
+                guide = detail["tier"]
+                answer.update(reasoning_effort="medium", verbosity="medium")
+                answer["sent"]["input"] += response_input([{"role": "user", "content": smoke.ANSWER_GUIDES[guide]}])
+                detail.update(answer_profile="adaptive", answer_guide=guide, classification_cost_usd=decision["cost_usd"])
                 if kind == "router":
                     answer["routing_mode"] = detail["router_mode"] = "cost" if small else "quality"
                     detail["routing_fee_usd"] = answer["calculation"][-1]["cost_usd"]
@@ -87,7 +87,8 @@ def test_validate_paired_receipts(monkeypatch, mode, family):
     first = next(r for event, r in stream if event == "lane_result" and r["lane"] == "candidate" and r["idx"] == 1)
     answer = first["calls"][-1]
     stream[0][1]["prices_verified"] = False
-    answer.pop("reasoning_effort")
+    first["lever_detail"].pop("answer_guide")
+    answer["sent"]["reasoning"] = {"effort": "none"}
     answer["sent"]["input"] = []
     answer["response_model"] = "unverified-alias"
     answer["raw_usage"]["input_tokens_details"] = {"cached_tokens": 5}
@@ -97,7 +98,7 @@ def test_validate_paired_receipts(monkeypatch, mode, family):
     bad = measure()
     assert smoke.routing_comparison(bad) is None
     issues = "\n".join(bad["failures"])
-    for expected in ("price-verified", "adaptive effort", "full identical", f"expected {family}",
+    for expected in ("price-verified", "missing adaptive answer guide", "overrode", "full policy/question", f"expected {family}",
                      "raw usage", "full call chain", "did not accept every request", "cost per accepted"):
         assert expected in issues
 

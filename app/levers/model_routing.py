@@ -18,11 +18,10 @@ TIER_QUESTION = {
 PROFILE_ROUTING_MODES = (DIRECT_ROUTING_MODE, "foundry_router")
 
 
-def answer_controls(cfg: Settings, small: bool) -> dict[str, Any]:
-    if cfg.routing_answer_profile == "model_only":
-        return {}
-    # The published Prompt Agent owns text.format; don't override its text configuration.
-    return {"reasoning": {"effort": "none" if small else "low"}}
+ANSWER_GUIDES = {
+    "small": "Give the shortest complete answer, usually one cited sentence. Include the required fact, condition and next step. No introduction or recap.",
+    "frontier": "Give one short cited sentence per requested action. For calculations, show the essential arithmetic and result once. Keep all required conditions, refusals and next steps; omit any recap.",
+}
 
 
 def router_pool(cfg: Settings, mode: str) -> list[str]:
@@ -85,15 +84,18 @@ async def route(calls: CallSession, cfg: Settings, policies: str, text: str, tim
                 deployment, detail["tier"] = cfg.active_small_deployment, "small"
     fresh_input = mode in PROFILE_ROUTING_MODES
     controls = router_controls(cfg, router_mode) if router_mode else {}
+    guide = None
     if lane == "candidate" and fresh_input:
-        controls.update(answer_controls(cfg, router_mode == "cost" or detail["tier"] == "small"))
         detail["answer_profile"] = cfg.routing_answer_profile
+        if cfg.routing_answer_profile == "adaptive":
+            detail["answer_guide"] = "small" if router_mode == "cost" or detail["tier"] == "small" else "frontier"
+            guide = ANSWER_GUIDES[detail["answer_guide"]]
     explicit_supported = kind == "chat" and (detail["tier"] == "small" or fresh_input or cache_key is not None)
     reply = await answer(calls, cfg, policies, text, timestamp, ticket, deployment=deployment,
                          kind=kind, policies_first=not fresh_input, cache_prompt=not fresh_input,
                          explicit_supported=explicit_supported,
                          router_model=router_pool(cfg, router_mode)[0] if router_mode else None,
-                         additional=controls, cache_key=cache_key)
+                         additional=controls, cache_key=cache_key, answer_guide=guide)
     detail["answer_model"] = reply.effective_model
     if router_mode:
         confirm_router_selection(cfg, reply, router_mode)

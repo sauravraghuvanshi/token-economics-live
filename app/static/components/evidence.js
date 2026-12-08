@@ -113,6 +113,8 @@ function measured(lever, mode, run) {
     }
     case "model_routing": {
       const mix = modelMix(a);
+      const output = changed.some(row => row.lever_detail?.answer_guide)
+        ? ` Billed output tokens (including reasoning): ${pair(num(c.tokens.completion), num(a.tokens.completion))}.` : "";
       const starts = mix.length ? `With the lever: ${modelNames(mix)}. ` : "";
       const dips = changed.filter(row => row.status !== "error" && !row.pass);
       if (mode === "small_all") return `${starts}${dips.length ? `Misses${examples(dips)}.` : "No misses in the changed lane."}`;
@@ -120,12 +122,12 @@ function measured(lever, mode, run) {
         const classified = select(changed, d => d.confidence != null);
         const escalated = select(classified, d => d.decision_tier === "small" && d.tier === "frontier");
         return `${starts}${plural(classified.length, "recorded decision")}; ${plural(escalated.length, "small recommendation")} sent to frontier.`
-          + (mode === "direct_router" ? ` Answers were sent directly to the selected agents.${routingTime(changed)}${inputCache(c, a)}` : "");
+          + (mode === "direct_router" ? ` Answers were sent directly to the selected agents.${routingTime(changed)}${output}${inputCache(c, a)}` : "");
       }
       const fees = select(changed, d => d.routing_fee_usd != null);
       const pools = select(changed, d => d.router_mode === "quality");
       return `${starts}${plural(pools.length, "request")} used the quality pool; ${plural(fees.length, "request")} reported a routing fee.`
-        + routingTime(changed) + inputCache(c, a);
+        + routingTime(changed) + output + inputCache(c, a);
     }
     case "response_cache": {
       const hits = select(changed, d => d.cache_action === "hit");

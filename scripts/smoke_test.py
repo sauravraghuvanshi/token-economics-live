@@ -18,6 +18,7 @@ from app.agents import catalog
 from app.dataset import DIRECT_ROUTING_MODE, WORKLOAD_VERSION, load_dataset
 from app.foundry import response_input
 from app.guards import save_json
+from app.levers.model_routing import ANSWER_GUIDES
 from app.pricing import PriceBook
 from app.prompts import support_prompt
 from app.settings import (
@@ -338,21 +339,18 @@ def routing_receipts(stream, rows, summary, signals, run_id, mode, config):
             sent = answer.get("sent") or {}
             messages, _ = support_prompt(DATA.policies, case.text, started["started_at"], f"{run_id[:8]}-{case.id}",
                                          policies_first=False, explicit=False, key="")
+            if lane == "candidate":
+                messages.append({"role": "user", "content": ANSWER_GUIDES[tier]})
             if sent.get("input") != response_input(messages):
-                failures.append(f"{key}: answer did not receive the full identical policy/question prompt.")
-            effort = (sent.get("reasoning") or {}).get("effort")
-            verbosity = (sent.get("text") or {}).get("verbosity")
+                failures.append(f"{key}: incorrect full policy/question prompt or tier-specific answer guide.")
             signals[key].update(confirmed_model=model, answer_profile=detail.get("answer_profile"),
-                                requested_effort=effort, returned_effort=answer.get("reasoning_effort"),
-                                requested_verbosity=verbosity, returned_verbosity=answer.get("verbosity"))
-            if lane == "control":
-                if effort is not None or verbosity is not None:
-                    failures.append(f"{key}: baseline did not keep its default generation settings.")
-            else:
-                expected_effort = "none" if tier == "small" else "low"
-                if (detail.get("answer_profile") != "adaptive" or effort != expected_effort
-                        or answer.get("reasoning_effort") != expected_effort or "text" in sent):
-                    failures.append(f"{key}: adaptive effort was not confirmed or the pinned text configuration was overridden.")
+                                answer_guide=detail.get("answer_guide"), returned_effort=answer.get("reasoning_effort"),
+                                returned_verbosity=answer.get("verbosity"))
+            if "reasoning" in sent or "text" in sent:
+                failures.append(f"{key}: the request overrode the published agent's generation settings.")
+            if lane == "candidate":
+                if detail.get("answer_profile") != "adaptive" or detail.get("answer_guide") != tier:
+                    failures.append(f"{key}: missing adaptive answer guide for the actual tier.")
                 if (calls[0].get("sent", {}).get("state") != case.text
                         or detail.get("classification_cost_usd") != calls[0]["cost_usd"]):
                     failures.append(f"{key}: expected one priced classification of the original question.")
