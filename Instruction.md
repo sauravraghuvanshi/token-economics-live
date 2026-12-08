@@ -442,7 +442,7 @@ The small tier is GPT-6-Luna by default, or GPT-5.6-Luna when that family is sel
 ### 11.5 Scoreboard
 
 - A table with the latest completed run of each lever and mode: experiment and mode · cost per accepted (control, candidate) · unit-cost change · average latency · time (IST) and source. Mark modes where fewer outcomes passed; do not repeat total model cost, total-cost change, batch size, or acceptance columns.
-- Switching to Self-Drive Mode from the Demo overview opens the Scoreboard. Its **Power-user month** card selects **Prompt caching · Policies first** when available, retaining the actual source label. Inputs: "requests per power user per month" (default 2,000, labelled "your assumption") and "seat price, USD per month" (default 25, labelled "illustrative"). Output: projected monthly AI cost for control and candidate = cost per accepted × requests, and each as a percentage of the seat price. Label the card **"Projection from one live run, not a forecast."**
+- Switching to Self-Drive Mode from the Demo overview opens the Scoreboard. Its **Power-user month** card selects **Prompt caching · Policies first** when available, retaining the actual source label. Inputs: "requests per power user per month" (default 3,000, labelled "your assumption") and "seat price, USD per month" (default 25, labelled "illustrative"). Output: projected monthly AI cost for control and candidate = cost per accepted × requests, and each as a percentage of the seat price. Label the card **"Projection from one live run, not a forecast."**
 
 ---
 

@@ -14,27 +14,6 @@ from app.guards import save_json
 from app.presenter import BENCHMARK_MODES
 from app.settings import LUNA_MODELS, model_family
 
-MODE_USE_CHECKS = {
-    "default": "still generates each answer",
-    DIRECT_ROUTING_MODE: "without a second router",
-    "foundry_router": "router fee and any cache writes",
-    "decision_router": "reusable policy prefix",
-    "small_all": "no classifier or escalation",
-    "fact_guarded": "Only matching facts reuse an answer",
-    "naive": "wrong hit",
-    "guardrails": "one attempt plus up to two retries",
-    "no_retries": "one attempt, with no retries",
-    "tight": "last paid attempt can cross the cap",
-}
-
-
-def verify_mode_help(page: Page, mode: str) -> None:
-    expect(page.locator("#mode")).to_have_attribute("aria-describedby", "mode-help")
-    help_text = page.locator("#mode-help")
-    expect(help_text).to_be_visible()
-    expect(help_text).to_contain_text("When to use")
-    expect(help_text).to_contain_text(MODE_USE_CHECKS[mode])
-
 
 def sign_in(browser: Browser, base_url: str) -> list[Cookie]:
     context = browser.new_context(base_url=base_url)
@@ -66,7 +45,7 @@ def sign_in(browser: Browser, base_url: str) -> list[Cookie]:
 def select_experiment(page: Page, title: str, mode: str) -> None:
     page.get_by_role("navigation", name="Demo levers").get_by_role("button", name=title, exact=True).click()
     page.locator("#mode").select_option(mode)
-    verify_mode_help(page, mode)
+    expect(page.locator("#run-form")).not_to_contain_text("When to use:")
 
 
 def open_mode(page: Page, title: str, mode: str) -> None:
@@ -221,7 +200,7 @@ def verify_fake_mode(page: Page, title: str, mode: str, count: int, code: str | 
             profile = page.get_by_label("Answer profile")
             profile.select_option("published_effort")
             expect(page.locator("#replay")).to_be_disabled()
-            expect(page.locator("#mode-help")).to_contain_text("staged agents")
+            expect(page.get_by_role("region", name="Experiment setup")).to_contain_text("a Luna agent with reasoning set to none")
             start_run(page, 5, code)
             page.get_by_role("button", name="Inspect mr-01 candidate", exact=True).click()
             expect(page.get_by_role("dialog").get_by_text("Reasoning effort in published agent:", exact=False)).to_be_visible()
@@ -275,7 +254,7 @@ def verify_scoreboard_landing(page: Page) -> None:
     expect(page.locator("#bench")).to_be_hidden()
     scoreboard = page.get_by_role("region", name="Scoreboard", exact=True)
     expect(scoreboard.get_by_role("heading", name="Power-user month", exact=True)).to_be_visible()
-    expect(scoreboard.get_by_label("Requests per power user per month", exact=False)).to_have_value("2000")
+    expect(scoreboard.get_by_label("Requests per power user per month", exact=False)).to_have_value("3000")
     expect(scoreboard.get_by_label("Seat price, USD per month", exact=False)).to_have_value("25")
     pick = scoreboard.get_by_role("combobox")
     expect(pick.locator('option[value="combined/all_levers"]')).to_have_text("All levers together")
@@ -444,7 +423,7 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     demo_mode = page.get_by_role("button", name="Demo Mode", exact=True)
     self_drive = page.get_by_role("button", name="Self-Drive Mode", exact=True)
     monthly = full.get_by_label("Requests per power user per month", exact=False)
-    monthly.fill("3000")
+    monthly.fill("4000")
     demo_mode.click()
     expect(demo_mode).to_have_attribute("aria-pressed", "true")
     expect(full).to_be_hidden()
@@ -484,7 +463,7 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     expect(prompt.locator(".demo-card-body")).to_be_hidden()
     routing.get_by_role("button", name="Open Model routing experiment").click()
     expect(page.locator("#mode")).to_have_value(DIRECT_ROUTING_MODE)
-    verify_mode_help(page, DIRECT_ROUTING_MODE)
+    expect(page.locator("#run-form")).not_to_contain_text("When to use:")
     expect(page.locator("#brief")).to_be_hidden()
     expect(page.locator('#mode option[value="foundry_router"]')).to_have_text("Foundry Model Router · guided pools")
     page.get_by_role("button", name="Demo overview", exact=True).click()
@@ -496,7 +475,7 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     expect(overview.get_by_text("Illustrative, not measured")).to_be_visible()
     project = overview.locator("#demo-projection")
     volume = project.get_by_label("Requests per power user per month", exact=False)
-    expect(volume).to_have_value("2000")
+    expect(volume).to_have_value("3000")
     expect(project.get_by_label("Seat price, USD per month", exact=False)).to_have_value("25")
     expect(project.get_by_role("combobox")).to_have_count(0)
     projection = project.locator(".projection-results")
@@ -504,7 +483,7 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
         expect(projection).to_contain_text("open Combined comparison and run the full support and invoice batch")
         expect(projection.locator("strong")).to_have_count(0)
     elif not live:
-        verify_monthly_cost(projection, data["combined_result"]["summary"], 2000, "FAKE DATA")
+        verify_monthly_cost(projection, data["combined_result"]["summary"], 3000, "FAKE DATA")
     volume.fill("2500")
     seat_economics.click()
 
@@ -551,7 +530,7 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     expect(page.locator("#count")).to_have_value(count)
     expect(page.locator("#brief")).to_be_visible()
     page.get_by_role("button", name="Scoreboard", exact=True).click()
-    expect(monthly).to_have_value("3000")
+    expect(monthly).to_have_value("4000")
 
     pick = full.get_by_role("combobox")
     projected = full.locator(".projection-results")
@@ -630,7 +609,7 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     if not live:
         self_drive.click()
         pick.select_option(label="All levers together")
-        verify_monthly_cost(projected, result, 3000, "FAKE DATA")
+        verify_monthly_cost(projected, result, 4000, "FAKE DATA")
         expect(projected).to_contain_text(f"Combined batch · {expected} inputs")
         expect(full).to_contain_text("Individual savings are not added together")
         verify_projection_safeguards(page, page.request.get("/api/demo").json()["combined_result"])
@@ -648,7 +627,7 @@ def verify_demo_mode(page: Page, config: dict, code: str | None) -> None:
     expect(full).to_be_visible()
     if not live:
         expect(pick).to_have_value("combined/all_levers")
-        verify_monthly_cost(projected, result, 3000, "REPLAY · FAKE recording")
+        verify_monthly_cost(projected, result, 4000, "REPLAY · FAKE recording")
         pick.select_option("prompt_caching/default")
         expect(projected.get_by_text("Without the lever", exact=True)).to_be_visible()
 

@@ -49,7 +49,7 @@ not replay-only entries. Use **Open experiment** to run or replay the comparison
 Switch to **Self-Drive Mode** for the full setup, implementation guidance,
 receipts, and Scoreboard, without changing your selected experiment or its result.
 The Scoreboard's **Power-user month** calculator defaults to **Prompt caching ·
-Policies first** when available, **2,000** monthly requests, and a **$25** seat.
+Policies first** when available. Both projection views start at **3,000** monthly requests and a **$25** seat.
 In Demo Mode, run or replay **Combined comparison**, then open **Power-user month ·
 all levers** just below it to compare monthly model cost **without any lever** and
 **with all applicable levers**. The estimate uses the combined result at the same

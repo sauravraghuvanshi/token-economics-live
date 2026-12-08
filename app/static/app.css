@@ -193,8 +193,6 @@ label > :is(select, input) { min-width: 0; width: 100%; font-size: 1rem; font-we
 .run-status { align-self: end; justify-self: end; text-align: right; padding-bottom: .14rem; min-width: 0; }
 .measure { display: block; color: var(--muted); font-size: .88rem; line-height: 1.25; }
 progress { display: block; width: min(100%, 11rem); height: .35rem; margin: .25rem 0 .2rem auto; accent-color: var(--accent); }
-#mode-help { grid-column: 1 / -1; padding-block-start: .45rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .92rem; }
-#mode-help strong { color: var(--accent); margin-inline-end: .36rem; }
 
 .retry-monitor { margin-top: .9rem; padding: .7rem .9rem; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--sheet); box-shadow: var(--shadow); }
 .monitor-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem .9rem; }

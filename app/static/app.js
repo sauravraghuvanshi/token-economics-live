@@ -4,12 +4,13 @@ import { comparisonProgress, metrics, readout } from "./components/evidence.js";
 import { attemptLabel, attemptStopLabel, byId as $, el, ist, json, pill, sourceText, usd } from "./components/format.js";
 import { agentLine, details, inspect, layout, modeLabel, rows, scoreboard } from "./components/render.js";
 
+const projectionDefaults = { volume: "3000", seat: "25" };
 const state = {
   config: null, status: null, active: null, lever: "scoreboard", tabs: {}, mode: {}, count: {},
   runs: {}, cache: {}, starting: false, cacheWorking: false, boardReplay: false,
-  projection: { volume: "2000", seat: "25", pick: "prompt_caching/default" },
+  projection: { ...projectionDefaults, pick: "prompt_caching/default" },
   demoView: false, demoData: null, combinedRun: null,
-  demoProjection: { volume: "2000", seat: "25" },
+  demoProjection: { ...projectionDefaults },
 };
 const tab = () => state.config?.tabs[state.lever];
 const hasRoutingProfile = () => state.lever === "model_routing" && ["direct_router", "foundry_router"].includes(state.mode[state.lever]);
@@ -198,8 +199,6 @@ function portalLink() {
 function brief() {
   const page = pages[state.lever], mode = state.mode[state.lever], experiment = experiments[mode];
   if (!experiment) return;
-  const help = budgetPilot() ? `${experiment.when} Pilot: Run checks the staged agents before spending. Both lanes get identical messages; Inspect shows the reasoning effort Foundry returned.` : experiment.when;
-  if ($("mode-use").textContent !== help) $("mode-use").textContent = help;
   const agents = current().source !== "replay" && state.config.mode === "live" ? routingAgents(mode) : null;
   const grid = el("div", null, "brief-grid");
   for (const [index, title, copy, lane] of [

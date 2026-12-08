@@ -613,7 +613,7 @@ detail for the same experiment and restores its Scoreboard.
   counts, latency and unresolved handoffs.
 - Open **Power-user month · all levers** below it for the same combined result. It
   compares model cost **without any lever** and **with all applicable levers**
-  at 2,000 monthly successful requests and a $25 seat, both editable. The
+  at 3,000 monthly successful requests and a $25 seat, both editable. The
   estimate assumes the same input mix and is unavailable without comparable
   combined evidence. It is not a forecast or a total seat margin; the
   illustrative $25 seat / $200 AI-cost example is separate.
