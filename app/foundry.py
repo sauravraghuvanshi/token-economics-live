@@ -93,7 +93,23 @@ def retry_delay(headers: httpx.Headers, attempt: int) -> float:
     return 0.5 * 2**attempt
 
 
-def response_error(status: int) -> str:
+def response_error(status: int, response: httpx.Response | None = None) -> str:
+    if status == 400 and response is not None:
+        # Provider messages can contain prompt content. Expose only recognized API field names.
+        try:
+            data = response.json()
+        except ValueError:
+            data = None
+        error = data.get("error") if isinstance(data, dict) else None
+        if isinstance(error, dict):
+            fields = ("agent_reference", "reasoning_effort", "reasoning.effort", "reasoning", "effort", "text.verbosity",
+                      "verbosity", "text.format", "text", "response_format", "json_schema", "prompt_cache_options", "routing_config")
+            named = [field for field in fields if error.get("param") == field]
+            if not named and isinstance(message := error.get("message"), str):
+                words = set(re.findall(r"\b\w+(?:\.\w+)*", message.casefold()))
+                named = [field for field in fields if field in words]
+            if named:
+                return f"Foundry rejected a request parameter (HTTP 400; provider identified: {', '.join(named)})."
     return {
         400: "Foundry rejected a request parameter or the requested model capability.",
         401: "Foundry did not accept the Entra credentials.",
@@ -113,7 +129,7 @@ async def with_retry(send: Callable[[], Awaitable[Reply]]) -> tuple[Reply, int]:
             if attempt < 2 and (status == 429 or 500 <= status < 600):
                 await asyncio.sleep(retry_delay(exc.response.headers, attempt))
                 continue
-            raise ModelError(response_error(status), status, attempt) from None
+            raise ModelError(response_error(status, exc.response), status, attempt) from None
         except (TimeoutError, openai.APIConnectionError, httpx.RequestError, AzureError):
             raise ModelError("Foundry connection or Entra authentication failed.", attempts=attempt) from None
     raise AssertionError("Retry loop exhausted.")

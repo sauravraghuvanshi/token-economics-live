@@ -108,8 +108,8 @@ Combined comparison** and run the full batch.
 
 Direct dispatch and Guided pools default to an **adaptive answer profile**:
 Luna answers routine questions without a reasoning budget; Sol uses low
-reasoning on hard or uncertain questions. Both routed tiers request low
-verbosity. The frontier-only baseline retains its usual defaults. Both lanes
+reasoning on hard or uncertain questions. The published agents retain their
+text configuration. The frontier-only baseline retains its usual defaults. Both lanes
 keep the same full prompt, output schema, token ceiling and quality checks.
 The history reports full per-input latency, including the classifier. A cheaper
 batch is not necessarily faster. To isolate model selection alone, set

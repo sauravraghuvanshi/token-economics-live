@@ -351,9 +351,8 @@ def routing_receipts(stream, rows, summary, signals, run_id, mode, config):
             else:
                 expected_effort = "none" if tier == "small" else "low"
                 if (detail.get("answer_profile") != "adaptive" or effort != expected_effort
-                        or answer.get("reasoning_effort") != expected_effort or verbosity != "low"
-                        or answer.get("verbosity") != "low"):
-                    failures.append(f"{key}: adaptive effort and low verbosity were not requested and confirmed.")
+                        or answer.get("reasoning_effort") != expected_effort or "text" in sent):
+                    failures.append(f"{key}: adaptive effort was not confirmed or the pinned text configuration was overridden.")
                 if (calls[0].get("sent", {}).get("state") != case.text
                         or detail.get("classification_cost_usd") != calls[0]["cost_usd"]):
                     failures.append(f"{key}: expected one priced classification of the original question.")

@@ -11,7 +11,7 @@ from app.agents import catalog
 from app.calls import CallSession
 from app.dataset import COMBINED_LEVER, COMBINED_MODE, DIRECT_ROUTING_MODE, load_dataset
 from app.fake import FIXTURES, FakeClient
-from app.foundry import CallContext, LiveClient, ModelError
+from app.foundry import CallContext, LiveClient, ModelError, response_error
 from app.guards import SpendWindow
 from app.levers.model_routing import route
 from app.levers.prompt_caching import answer
@@ -48,6 +48,14 @@ def test_live_client_initializes_without_network_on_app_service(monkeypatch):
         await LiveClient(settings).close()
 
     asyncio.run(open_and_close())
+
+
+def test_parameter_diagnostics_do_not_repeat_provider_text():
+    response = httpx.Response(400, json={"error": {"param": "text.format", "message": "Private message contents."}})
+    assert response_error(400, response).endswith("provider identified: text.format).")
+    response = httpx.Response(400, json={"error": {"message": "Private message: cannot override 'text' with agent_reference."}})
+    assert response_error(400, response).endswith("provider identified: agent_reference, text).")
+    assert response_error(400, httpx.Response(400, text="Private message.")) == response_error(400)
 
 
 def test_pinned_agent_calls_verify_server_identity_and_preserve_usage():
@@ -285,7 +293,7 @@ async def test_foundry_router_sends_preview_controls_and_verifies_paid_selection
             assert selected is not None
             _, _, mode, model = selected
             assert sent["reasoning"] == {"effort": "none" if mode == "cost" else "low"}
-            assert sent["text"] == {**spec.definition()["text"], "verbosity": "low"}
+            assert "text" not in sent
             assert sent["routing_config"] == {"mode": mode, "models": ranking_pool[mode],
                                                "session_affinity": {"strategy": "none"}}
             if invalid is None:
@@ -300,7 +308,7 @@ async def test_foundry_router_sends_preview_controls_and_verifies_paid_selection
             "usage": usage,
             "reasoning": {"effort": "medium" if invalid == "wrong-effort" else
                           "none" if mode == "cost" else "low" if mode else "medium"},
-            "text": {} if invalid == "missing-verbosity" else {"verbosity": "low" if mode else "medium"},
+            "text": {"verbosity": "medium"},
             "model_selection_details": selection,
             "output": [{"type": "message", "role": "assistant", "content": [
                 {"type": "output_text", "text": "answer"},
@@ -325,8 +333,7 @@ async def test_foundry_router_sends_preview_controls_and_verifies_paid_selection
                 assert Decimal(calls.calls[1]["cost_usd"]) == Decimal(bill)
         for invalid, message in (("no-mode", "did not confirm the cost routing pool"),
                                  ("outside-pool", f"Expected {family}"),
-                                 ("wrong-effort", "did not confirm the requested reasoning effort"),
-                                 ("missing-verbosity", "did not confirm the requested answer verbosity")):
+                                 ("wrong-effort", "did not confirm the requested reasoning effort")):
             calls = CallSession(live, prices, CallContext("model_routing", "foundry_router", "candidate", "dynamic"),
                                 spend)
             with pytest.raises(ModelError, match=message):
@@ -338,7 +345,7 @@ async def test_foundry_router_sends_preview_controls_and_verifies_paid_selection
                 Decimal(call["cost_usd"]) for call in calls.calls
             ]
             assert calls.cost is not None and calls.cost > 0
-    assert len(posted) == 17
+    assert len(posted) == 15
 
 
 async def test_mini_only_site_never_calls_mini_or_starts_a_luna_run(tmp_path, monkeypatch):
@@ -467,8 +474,7 @@ async def test_luna_readiness_requires_both_invoice_agents_to_return_luna(tmp_pa
     assert probe.small_receipt["model"] == f"{family}-{version}" and probe.small_receipt["case"] == "mr-01"
     assert probe.small_receipt["reported_model"] == "deployed-luna"
     assert probe.small_receipt["model_source"] == "foundry_project_deployment" and not probe.demo.missing
-    assert (probe.small_receipt["answer_profile"], probe.small_receipt["reasoning_effort"],
-            probe.small_receipt["verbosity"]) == ("adaptive", "none", "low")
+    assert (probe.small_receipt["answer_profile"], probe.small_receipt["reasoning_effort"]) == ("adaptive", "none")
 
 
 @pytest.mark.parametrize(("fault", "known_cost"), [
@@ -601,12 +607,12 @@ async def test_direct_routing_calls_decision_then_the_pinned_answer_agent(
         else:
             effort = "none" if agent_key == "support-lever-luna" else "low"
             assert sent["reasoning"] == {"effort": effort}
-            assert sent["text"] == {**spec.definition()["text"], "verbosity": "low"}
+            assert "text" not in sent
         bodies.append(sent["input"])
         return httpx.Response(200, json={
             "id": f"resp_{len(bodies)}", "model": settings.frontier_deployment if len(bodies) == 1 else selected_model,
             "status": "completed", "reasoning": {"effort": effort},
-            "text": {"verbosity": "medium" if len(bodies) == 1 else "low"},
+            "text": {"verbosity": "medium"},
             "agent_reference": sent["agent_reference"], "usage": {"input_tokens": 2100, "output_tokens": 120},
         })
 
@@ -649,8 +655,7 @@ async def test_generation_budgets_are_scoped_to_optimized_fresh_routes(mode, pro
     extras = answer["sent"].get("extra_body", {})
     if adaptive:
         assert reply.reasoning_effort == answer["reasoning_effort"] == "none"
-        assert reply.verbosity == answer["verbosity"] == "low"
-        assert extras["text"]["format"]["schema"] == ANSWER_SCHEMA["json_schema"]["schema"]
+        assert "text" not in extras and answer["sent"]["response_format"] == ANSWER_SCHEMA
     else:
         assert "reasoning" not in extras and "text" not in extras
 

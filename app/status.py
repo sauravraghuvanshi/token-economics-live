@@ -62,8 +62,10 @@ class StatusProbe:
                            "mode": mode, "case": request.id, "checked_at": now()}
                 if reply.deployment_model is not None:
                     receipt.update(reported_model=reply.model, model_source="foundry_project_deployment")
-                if detail.get("answer_profile") == "adaptive" and reply.reasoning_effort and reply.verbosity:
-                    receipt.update(answer_profile="adaptive", reasoning_effort=reply.reasoning_effort, verbosity=reply.verbosity)
+                if detail.get("answer_profile") == "adaptive" and reply.reasoning_effort:
+                    receipt.update(answer_profile="adaptive", reasoning_effort=reply.reasoning_effort)
+                if reply.verbosity:
+                    receipt["verbosity"] = reply.verbosity
                 timing = {stage: sum(c["latency_ms"] for c in calls.calls if c["kind"] == kind)
                           for stage, kind in (("decision", "decision"), ("answer", "chat"))}
                 timing["total"] = timing["decision"] + timing["answer"]

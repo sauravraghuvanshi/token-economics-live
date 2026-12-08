@@ -3,7 +3,6 @@ from typing import Any
 from ..calls import CallSession
 from ..dataset import DIRECT_ROUTING_MODE
 from ..foundry import ModelError, Reply
-from ..prompts import ANSWER_SCHEMA, responses_format
 from ..settings import FRONTIER_MODEL, Settings, model_family
 from .prompt_caching import answer
 
@@ -22,8 +21,8 @@ PROFILE_ROUTING_MODES = (DIRECT_ROUTING_MODE, "foundry_router")
 def answer_controls(cfg: Settings, small: bool) -> dict[str, Any]:
     if cfg.routing_answer_profile == "model_only":
         return {}
-    return {"reasoning": {"effort": "none" if small else "low"},
-            "text": {**responses_format(ANSWER_SCHEMA), "verbosity": "low"}}
+    # The published Prompt Agent owns text.format; don't override its text configuration.
+    return {"reasoning": {"effort": "none" if small else "low"}}
 
 
 def router_pool(cfg: Settings, mode: str) -> list[str]:
