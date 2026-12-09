@@ -112,8 +112,8 @@ On the earlier adaptive profile, adding a separate writing instruction preserved
 100/100 passes per lane and reduced cost in all 20 live batches, but none ran
 faster. Direct averaged 3.116 → 4.014 s and guided 3.159 → 4.216 s per question.
 The history retains those results. For an isolated **published reasoning budget**
-pilot, [stage the candidate agents](docs/operator-guide.md#published-reasoning-budget-pilot)
-and choose that answer profile in Model routing. No baseline, model deployment or
+pilot, [stage the candidate agents and run the CLI benchmark](docs/operator-guide.md#published-reasoning-budget-pilot).
+The presenter UI always uses the site default. No baseline, model deployment or
 App Service setting changes. Only fresh paired results can establish a speedup.
 
 ## Example use cases

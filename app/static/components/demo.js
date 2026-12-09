@@ -54,18 +54,17 @@ function outcome(root, lever, result, best, strategy, reason) {
   showLatencyTradeoff(root, lever, summary);
 }
 
-export function renderDemoExperiment(run, count, lever, mode, tabs, benchmark, pilot = false) {
+export function renderDemoExperiment(run, count, lever, mode, tabs, benchmark) {
   const root = $("demo-experiment");
   const lanes = el("p", null, "demo-compared");
   lanes.append("Without the lever → ", el("strong", "With the lever"));
   root.replaceChildren(lanes);
-  const strategy = modeName({ lever, mode }, tabs) + (pilot ? " · Published reasoning budgets" : "");
+  const strategy = modeName({ lever, mode }, tabs);
   if (!run.results) {
     if (benchmark?.result && benchmark.mode === mode && benchmark.count === count) {
       outcome(root, lever, benchmark.result, benchmark.best, strategy, benchmark.reason);
     } else {
-      root.append(el("p", pilot ? "Run both lanes to measure the pilot. The default replay is kept separate."
-        : "Run both lanes or replay the last recording to see the result.", "demo-note"));
+      root.append(el("p", "Run both lanes or replay the last recording to see the result.", "demo-note"));
     }
     return;
   }

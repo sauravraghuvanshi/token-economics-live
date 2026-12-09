@@ -482,8 +482,8 @@ This verifies the three original definitions before writing **only** the three
 pilot agents on the existing deployments. No new model capacity or permissions
 are requested. A version must read back the exact schema, ceiling and selected
 [reasoning effort](https://learn.microsoft.com/javascript/api/@azure/ai-projects/promptagentdefinition).
-After staging succeeds, choose **Published reasoning budgets · pilot** in the
-app, or use the presenter code in the normal hidden prompt:
+After staging succeeds, run the pilot from the CLI and enter the presenter
+code when prompted. The web app continues to use the site default:
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.smoke_test --base-url https://app-tokecon-q7yxpkuusfxba.azurewebsites.net --routing-latency --published-effort --rounds 10 --output .data\routing-published-effort-live.json
@@ -494,8 +494,7 @@ and `low` on the separate router agent in both pools. No extra user turn,
 response cache or per-request reasoning override is used. If a budget is not
 honored, the run stops; paid receipts remain available. History shows the
 pilot label without replacing the default replay or promoting a pilot result.
-Returning to **Site default** requires no restart. If a budget window is full,
-resume this exact command later; don't replace losses.
+If a budget window is full, resume this exact command later; don't replace losses.
 
 The app must return `ok` at `/healthz`. `/readyz` returns the Live workload
 version and the support and invoice model families after all required deployments,

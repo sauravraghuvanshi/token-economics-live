@@ -46,6 +46,7 @@ def select_experiment(page: Page, title: str, mode: str) -> None:
     page.get_by_role("navigation", name="Demo levers").get_by_role("button", name=title, exact=True).click()
     page.locator("#mode").select_option(mode)
     expect(page.locator("#run-form")).not_to_contain_text("When to use:")
+    expect(page.get_by_role("combobox", name="Answer profile")).to_have_count(0)
 
 
 def open_mode(page: Page, title: str, mode: str) -> None:
@@ -197,15 +198,6 @@ def verify_fake_mode(page: Page, title: str, mode: str, count: int, code: str | 
             expect(page.locator("#readout")).to_contain_text("Answers were sent directly to the selected agents.")
             expect(page.locator("#readout")).to_contain_text("Input-cache reads: 0 → 0; writes: 0 → 0.")
             expect(candidate("mr-01").get_by_text("Routing fee", exact=False)).to_have_count(0)
-            profile = page.get_by_label("Answer profile")
-            profile.select_option("published_effort")
-            expect(page.locator("#replay")).to_be_disabled()
-            expect(page.get_by_role("region", name="Experiment setup")).to_contain_text("a Luna agent with reasoning set to none")
-            start_run(page, 5, code)
-            page.get_by_role("button", name="Inspect mr-01 candidate", exact=True).click()
-            expect(page.get_by_role("dialog").get_by_text("Reasoning effort in published agent:", exact=False)).to_be_visible()
-            page.keyboard.press("Escape")
-            profile.select_option("default")
     elif mode == "small_all":
         expect(candidate("mr-03").locator(".receipt-model")).to_have_text(support_small_model)
         expect(candidate("mr-03").get_by_text("✕ Miss", exact=True)).to_be_visible()
@@ -381,6 +373,8 @@ def verify_unavailable_luna(page: Page, config: dict) -> None:
             preview.get_by_role("button", name=title, exact=True).click()
             expect(preview.locator("#run")).to_be_disabled()
             expect(preview.locator("#banners")).to_contain_text("Luna not verified")
+            if title == "Model routing":
+                verify_howto(preview, "Live mode not ready")
         for title in ("Prompt caching", "Response caching"):
             preview.get_by_role("button", name=title, exact=True).click()
             expect(preview.locator("#run")).to_be_enabled()

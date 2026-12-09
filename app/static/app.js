@@ -14,12 +14,7 @@ const state = {
 };
 const tab = () => state.config?.tabs[state.lever];
 const hasRoutingProfile = () => state.lever === "model_routing" && ["direct_router", "foundry_router"].includes(state.mode[state.lever]);
-const budgetPilot = () => hasRoutingProfile() && $("routing-profile").value === "published_effort";
-const currentKey = () => `${state.lever}/${state.mode[state.lever]}${budgetPilot() ? "/published_effort" : ""}`;
-const routingAgents = mode => {
-  const agents = tab()?.agents?.[mode];
-  return budgetPilot() && agents ? { ...agents, candidate: state.config.routing_budget_agents[mode] } : agents;
-};
+const currentKey = () => `${state.lever}/${state.mode[state.lever]}`;
 const current = () => state.runs[currentKey()] || {};
 const viewSource = () => current().source || state.status?.mode || state.config?.mode;
 const busy = () => Boolean(state.active || state.starting || state.cacheWorking);
@@ -169,17 +164,14 @@ function buttons() {
   const offline = live && !modeReady(state.lever, state.mode[state.lever]);
   $("count").disabled = playing || isReplayOnly;
   $("mode").disabled = playing;
-  $("routing-profile-option").hidden = !hasRoutingProfile() || isReplayOnly;
-  $("routing-profile").disabled = playing || isReplayOnly;
   $("run").disabled = playing || isReplayOnly || offline;
   $("run").title = isReplayOnly ? "This server only plays recordings." : offline ? "Foundry is unavailable. Try a recording." : "";
   const label = `Run ${state.count[state.lever]} ${state.lever === "retry_killswitch" ? "documents" : "requests"}`;
   if ($("run").textContent !== label) $("run").textContent = label;
   $("run").setAttribute("aria-label", label);
   const recorded = tab().recordings?.includes(state.mode[state.lever]);
-  $("replay").disabled = playing || !recorded || budgetPilot();
-  $("replay").title = budgetPilot() ? "Pilot runs are kept in history, not saved over the default replay."
-    : recorded ? "Play back the saved batch. No access code or model calls." : "This mode has no saved recording.";
+  $("replay").disabled = playing || !recorded;
+  $("replay").title = recorded ? "Play back the saved batch. No access code or model calls." : "This mode has no saved recording.";
 }
 
 function portalLink() {
@@ -199,7 +191,7 @@ function portalLink() {
 function brief() {
   const page = pages[state.lever], mode = state.mode[state.lever], experiment = experiments[mode];
   if (!experiment) return;
-  const agents = current().source !== "replay" && state.config.mode === "live" ? routingAgents(mode) : null;
+  const agents = current().source !== "replay" && state.config.mode === "live" ? tab()?.agents?.[mode] : null;
   const grid = el("div", null, "brief-grid");
   for (const [index, title, copy, lane] of [
     ["01", laneLabels.control, page.baseline, "control"],
@@ -218,10 +210,7 @@ function brief() {
       text += ` Baseline ceiling: ${state.config.retry_attempts.control} attempts per invoice.`;
     }
     if (lane === "candidate" && state.lever === "model_routing" && !replayView() && current().source !== "replay") {
-      if (budgetPilot()) {
-        text += mode === "direct_router" ? " The pilot uses a Luna agent with reasoning set to none and a Sol agent with low reasoning."
-          : " The pilot uses a separate router agent with low reasoning in both pools.";
-      } else if (hasRoutingProfile() && state.config.routing_answer_profile === "adaptive") {
+      if (hasRoutingProfile() && state.config.routing_answer_profile === "adaptive") {
         text += " Both lanes get the full question and policies. Only the routed lane adds a writing instruction: one cited sentence for a lookup, a short cited answer per action for harder cases. The models keep their own reasoning settings.";
       }
       const receipt = state.status?.small_model_receipt;
@@ -326,8 +315,8 @@ function renderRun() {
   source.className = `pill ${run.source || ""}`;
   source.textContent = run.source === "replay" ? `Viewing ${sourceText(run.source, run.recording_source)}` : sourceText(run.source);
   if (state.demoView) {
-    const benchmark = !budgetPilot() && state.demoData?.benchmarks.find(item => item.lever === state.lever);
-    renderDemoExperiment(run, count, state.lever, state.mode[state.lever], state.config.tabs, benchmark, budgetPilot());
+    const benchmark = state.demoData?.benchmarks.find(item => item.lever === state.lever);
+    renderDemoExperiment(run, count, state.lever, state.mode[state.lever], state.config.tabs, benchmark);
   }
   if (!state.demoView || $("demo-details").open) {
     metrics(state.lever, run.kpis, count);
@@ -678,7 +667,7 @@ async function start(replay = false, combined = false) {
   cachePanel(current());
   try {
     const result = await (replay ? post(`/api/replays/${lever}/${mode}`, {})
-      : post("/api/runs", { lever, mode, count, ...(!combined && budgetPilot() ? { published_effort: true } : {}) }, true));
+      : post("/api/runs", { lever, mode, count }, true));
     if (!result) return;
     const run = { id: result.run_id, source: replay ? "replay" : state.config.mode, results: [],
       requests: new Map(), attempts: new Map(), lastAttempts: {}, runCount: replay ? null : count, done: false };
@@ -724,7 +713,7 @@ async function howto() {
       el("h3", `${tab().title} · ${modeLabel(mode, tab().modes[mode])}`), steps, el("p", page.acceptance));
     body.append(el("p", snippet.note || ""));
     const context = el("div");
-    const agents = state.config.mode === "live" && !replayView() ? routingAgents(mode) : null;
+    const agents = state.config.mode === "live" && !replayView() ? tab()?.agents?.[mode] : null;
     for (const name of Object.keys(laneLabels)) {
       const names = agentLine(`${laneLabels[name]} · configured Foundry agent`, agents?.[name]);
       if (names) context.append(names);
@@ -792,12 +781,10 @@ $("demo-run").onclick = () => start(false, true);
 $("demo-replay").onclick = () => start(true, true);
 $("demo-evidence").addEventListener("toggle", () => { if ($("demo-evidence").open) drawCombined(); });
 $("mode").onchange = e => { state.mode[state.lever] = e.target.value; brief(); renderRun(); };
-$("routing-profile").onchange = () => { brief(); renderRun(); };
 $("count").onchange = e => {
   state.count[state.lever] = Number(e.target.value);
   const key = `${state.lever}/${state.mode[state.lever]}`;
   delete state.runs[key];
-  if (hasRoutingProfile()) delete state.runs[`${key}/published_effort`];
   brief();
   renderRun();
 };
