@@ -272,3 +272,5 @@ $fixture.agents[$testAgent].versions.latest.definition.model = 'tokecon-luna'
 Assert-Failure { & $isolatedScript @isolated -Deploy } '*'
 Assert (($fixture.writes -join ',') -ceq "$testAlias,$testAgent") 'Overwrote a conflicting agent or changed capacity.'
 Write-Output 'PASS: isolated GPT-5.6-Luna deployment, project binding, agent version, safe retry and refusal paths.'
+# Expected-failure checks leave a non-zero native exit code; CI's pwsh wrapper exits with it.
+exit 0
