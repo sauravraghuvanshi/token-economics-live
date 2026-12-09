@@ -211,7 +211,9 @@ both invoice lanes, retries, and the optional model reviewer use the same
 deployment. Hard support questions still use GPT-6.1 Sol. A stale
 `gpt-4.1-mini` setting never authorizes a Mini call: the app checks the selected
 Luna deployment (GPT-6-Luna by default) instead. For custom aliases, set
-`SMALL_MODEL_FAMILY` to the actual Luna family.
+`SMALL_MODEL_FAMILY` to the actual Luna family. The hosted demo currently runs
+**GPT-5.6-Luna** on deployment `tokecon-luna56`; see the
+[current live profile and rollback](docs/operator-guide.md#current-live-profile-gpt-56-luna).
 
 After [staging and switching the deployment](docs/operator-guide.md#upgrade-an-existing-demo-to-gpt-6-luna),
 check `/readyz`. `small_model_receipt.model` is the verified model on the

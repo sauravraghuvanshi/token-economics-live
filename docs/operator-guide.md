@@ -130,6 +130,28 @@ not `azd provision`; no accounts, role grants or sign-in changes are made.
    .\scripts\activate-luna.ps1 @target @profile
    ```
 
+   **If the playground answers but the preview says `create (capacity not authorized)`:**
+   `Selected OpenAI ...` describes the requested profile, not a deployment
+   discovery result. `-LunaDeployment` filters by the **deployment alias**, not
+   just the model family. List the actual deployments in the app's account:
+
+   ```powershell
+   az cognitiveservices account deployment list --subscription $target.Subscription `
+       --resource-group rg-tokecon-demo --name ai-tokecon-q7yxpkuusfxba `
+       --query "[?properties.model.name=='gpt-6-luna'].{alias:name,version:properties.model.version,sku:sku.name,units:sku.capacity,state:properties.provisioningState}" -o json
+   ```
+
+   Reuse a healthy matching Global Standard alias, even when it isn't named
+   `gpt-6-luna`. To let the preview discover it, specify `-LunaFamily gpt-6-luna`
+   without `-LunaDeployment`. If a known alias is missing from the list, check it
+   directly with `az cognitiveservices account deployment show` before allocating
+   capacity. A permission error is **not** evidence that the deployment is absent.
+   [West US 3 Instant access](https://learn.microsoft.com/azure/foundry/concepts/instant-models)
+   also allows playground and SDK calls by model name without a named deployment.
+   This cutover requires a pinned ARM deployment. If none exists, choose a
+   **distinct unused alias**, for example `tokecon-luna`, and approve capacity
+   explicitly in step 2. Available quota alone does not allocate those units.
+
 2. **Stage Foundry only.** No build marker or healthy `/readyz` is required;
    this can be done **before publishing the strict app**, or while it is
    correctly returning 503. The strict release never calls a legacy GPT-4.1
@@ -147,6 +169,7 @@ not `azd provision`; no accounts, role grants or sign-in changes are made.
    that allocation, then use the same command with `-Stage`:
 
    ```powershell
+   $profile = @{ LunaFamily = 'gpt-6-luna'; LunaDeployment = 'tokecon-luna' } # New alias only
    .\scripts\activate-luna.ps1 @target @profile -Capacity 10
    .\scripts\activate-luna.ps1 @target @profile -Capacity 10 -Stage
    ```
@@ -211,6 +234,45 @@ not `azd provision`; no accounts, role grants or sign-in changes are made.
    verification. Recovery is to repair the selected profile or verify another
    approved Luna, **never** switch back to GPT-4.1(-mini). Keep old receipts,
    recordings and spend data unchanged; they are not Luna evidence.
+
+### Current live profile: GPT-5.6-Luna
+
+The hosted demo (`app-tokecon-q7yxpkuusfxba`) now runs **GPT-5.6-Luna**
+(`2026-07-09`) for routine support, both invoice lanes and retries. GPT-6.1 Sol
+still answers hard support questions. The cutover was done in place, keeping
+the six agent names:
+
+| Item | Value |
+|---|---|
+| Luna deployment | `tokecon-luna56`, Global Standard, 400 units, `NoAutoUpgrade` |
+| Router | `model-router` `2025-11-18` subset now also lists `gpt-5.6-luna` `2026-07-09` |
+| Agents on `tokecon-luna56` | v2 of `tokecon-support-lever-luna`, `tokecon-invoice-baseline-luna`, `tokecon-invoice-lever-luna`, `tokecon-routing-luna-none` |
+| App settings | `SMALL_DEPLOYMENT` = `SUPPORT_SMALL_DEPLOYMENT` = `tokecon-luna56`, `SMALL_MODEL_FAMILY` = `gpt-5.6-luna`, `TIGHT_KILL_SWITCH_USD` = `0.00015` |
+| azd environment | `SMALL_MODEL_FAMILY`, `SUPPORT_SMALL_DEPLOYMENT` and `TIGHT_KILL_SWITCH_USD` set to the same values |
+
+GPT-5.6-Luna list prices are twice GPT-6-Luna's ($0.20 / $1.20 per million
+input / output tokens, versus $0.10 / $0.50), so a routine answer costs more
+but returns faster. The Scoreboard starts a fresh benchmark because its
+signature includes the Luna family. Older replays remain GPT-6-Luna evidence.
+After the router subset changes, guided routing can report
+`Foundry rejected a request parameter` for a few minutes. Wait for the pool to
+propagate, then restart the site or use the signed-in status refresh.
+
+To roll back, keep `tokecon-luna` (GPT-6-Luna) in place, publish new versions
+of the four Luna-bound agents against it, then switch the settings back:
+
+```powershell
+$env:SMALL_MODEL_FAMILY = 'gpt-6-luna'
+$env:SMALL_DEPLOYMENT = $env:SUPPORT_SMALL_DEPLOYMENT = 'tokecon-luna'
+python -m scripts.sync_agents --project-endpoint '<project endpoint>' --tenant-id '<directory ID>' --apply
+python -m scripts.sync_agents --routing-budgets --small-deployment tokecon-luna --project-endpoint '<project endpoint>' --apply
+az webapp config appsettings set --subscription '<subscription ID>' -g rg-tokecon-demo -n app-tokecon-q7yxpkuusfxba `
+    --settings SMALL_DEPLOYMENT=tokecon-luna SUPPORT_SMALL_DEPLOYMENT=tokecon-luna SMALL_MODEL_FAMILY=gpt-6-luna TIGHT_KILL_SWITCH_USD=0.00025
+azd env set SMALL_MODEL_FAMILY gpt-6-luna; azd env set SUPPORT_SMALL_DEPLOYMENT tokecon-luna; azd env set TIGHT_KILL_SWITCH_USD 0.00025
+```
+
+Do not rerun `azd provision` against this site to change the model: the
+template sets the Luna deployment to 30 units and replaces the router subset.
 
 ## Microsoft sign-in for the hosted demo
 
@@ -341,6 +403,69 @@ the **same command and report** for this build: no completed, failed or
 ambiguous paid run is replaced. Do not combine reports from different builds
 or present an unfinished suite as ten rounds of evidence.
 
+### Deploy GPT-5.6-Luna and its isolated test agent
+
+From the repository root on the signed-in operator workstation, run the following
+in PowerShell. Use your target subscription and **approved capacity units**
+(10 is an example, not a TPM value). Requires `pwsh` 7.4+, Azure CLI and the
+repository's `.venv`; the account must allow the operator to create model
+deployments and the existing project must allow Prompt Agent creation.
+
+```powershell
+pwsh -NoProfile -File .\scripts\deploy-luna56-test.ps1 -Subscription '<subscription ID>' -Capacity 10 -Deploy
+```
+
+The defaults target `rg-tokecon-demo`, account `ai-tokecon-q7yxpkuusfxba` in
+West US 3, project `token-economics-live`. Omit `-Deploy` for a read-only
+preview. The script checks the exact catalog version, quota and regional capacity
+before allocating a new Global Standard deployment named **`tokecon-luna56-test`**.
+It waits for ARM and the project to confirm OpenAI `gpt-5.6-luna` `2026-07-09`
+before creating **`tokecon-routing-luna56-none`**, with the existing direct
+pilot's instructions, strict support schema, 600-token ceiling and published
+`none` reasoning effort. Its final line of verification identifies the active
+agent version and model deployment; find the agent under **Build → Agents**.
+
+Rerun the same command after a partial failure: matching resources are reused;
+conflicting names, versions or capacities are never overwritten. There is no
+change to App Service, the live router, or existing agents, and no inference
+or cleanup is performed. Provisioning alone is **not** a latency result. The
+live website now uses GPT-5.6-Luna through `tokecon-luna56`; see
+[Current live profile](#current-live-profile-gpt-56-luna).
+
+### Compare GPT-5.6-Luna latency with GPT-6-Luna and Sol
+
+After the test agent exists, run the paired answer-call benchmark from the
+repository root with the signed-in Azure CLI (add `--tenant <tenant ID>` if the
+CLI cannot issue a token):
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.luna_latency --verify-only
+.\.venv\Scripts\python.exe -m scripts.luna_latency --rounds 10 --max-usd 1.00
+```
+
+`--verify-only` reads the three agents and their deployments without inference.
+The full run sends each routine model-routing question to
+`tokecon-routing-luna56-none`, `tokecon-routing-luna-none` and
+`tokecon-support-baseline` with the byte-identical body that the live direct-routing,
+published-effort answer path sends (explicit prompt-cache mode, `store=false`).
+Question order and lane order are shuffled per round with a recorded seed. One untimed
+warm-up per lane comes first. The run stops before any call that could exceed the
+spend cap, and it stops if a dated model, agent version or reasoning effort cannot be confirmed.
+
+Only the successful POST is timed; token acquisition and retry waits are excluded,
+and throttles are counted separately. The summary reports accepted answers, median and
+p90 latency, USD per accepted answer, and paired deltas with an exact two-sided sign
+test. Evidence is saved to `.data\luna56-latency.json`. This measures the answer
+call only — not the Decision classification step or website rendering — and it
+is not evidence for the Foundry router.
+Compare paired deltas rather than absolute times: network distance applies to every lane.
+
+This comparison was run **before** the live cutover. The GPT-6-Luna lane
+expects `tokecon-routing-luna-none` to be bound to GPT-6-Luna; now that its
+latest version uses `tokecon-luna56`, `--verify-only` correctly stops on that
+lane. For the post-cutover comparison against Sol, use the website's
+`--routing-latency --published-effort` benchmark below.
+
 ### Published reasoning budget pilot
 
 The earlier extra writing turn saved cost in all 20 live batches but lost on
@@ -350,7 +475,7 @@ reasoning budget without changing the app or the six production agents, run
 this from the repository on an authorized, Azure CLI signed-in workstation:
 
 ```powershell
-.\.venv\Scripts\python.exe -m scripts.sync_agents --routing-budgets --small-deployment tokecon-luna --project-endpoint 'https://ai-tokecon-q7yxpkuusfxba.services.ai.azure.com/api/projects/token-economics-live' --apply
+.\.venv\Scripts\python.exe -m scripts.sync_agents --routing-budgets --small-deployment tokecon-luna56 --project-endpoint 'https://ai-tokecon-q7yxpkuusfxba.services.ai.azure.com/api/projects/token-economics-live' --apply
 ```
 
 This verifies the three original definitions before writing **only** the three
@@ -501,7 +626,10 @@ without disabling CI.
    Set `TIGHT_KILL_SWITCH_USD` using the
    measured spend so that tight mode stops early and hands off. On the old Mini
    deployment, first attempts cost $0.0002912–$0.0003072 and the cap was
-   $0.00025. Measure Luna rather than assuming those numbers still apply.
+   $0.00025. On GPT-5.6-Luna, a failed first attempt on `inv-03` cost
+   $0.0002186–$0.0002870 (122–179 output tokens), so $0.00025 sometimes let a
+   second attempt run; the live cap is now **$0.00015**. Measure again after
+   any model or price change rather than assuming these numbers still apply.
    The app checks the budget after
    a failed attempt, not partway through a model call. This tight limit can
    also stop a recoverable invoice before a second attempt.

@@ -25,6 +25,7 @@ $provider = "$arm/subscriptions/$Subscription/providers/Microsoft.CognitiveServi
 $target = @('--subscription', $Subscription.ToString(), '--resource-group', $ResourceGroup, '--name', $WebApp)
 $agentNames = @('tokecon-support-baseline', 'tokecon-support-lever', 'tokecon-support-lever-router',
     'tokecon-support-lever-luna', 'tokecon-invoice-baseline-luna', 'tokecon-invoice-lever-luna')
+. (Join-Path $PSScriptRoot 'luna-provisioning.ps1')
 
 function Get-AppSettings {
     $keys = @('FOUNDRY_PROJECT_ENDPOINT', 'FOUNDRY_ENDPOINT', 'AZURE_OPENAI_BASE_URL', 'FRONTIER_DEPLOYMENT',
@@ -37,98 +38,11 @@ function Get-AppSettings {
     return $settings
 }
 
-function Get-OperatorToken([string]$audience) {
-    $token = az account get-access-token --subscription $Subscription --resource $audience --query accessToken -o tsv
-    if (!$token) { throw "No signed-in operator token for $audience." }
-    return ConvertTo-SecureString $token -AsPlainText -Force
-}
-
-function Invoke-Api([string]$url, [string]$method = 'GET', $body, [hashtable]$headers = @{}, [switch]$AllowMissing) {
-    # Validate the origin even for service-supplied pagination links. Never forward a bearer on redirect.
-    $token = if ($url.StartsWith("$arm/subscriptions/$Subscription/", [StringComparison]::OrdinalIgnoreCase)) { $armToken }
-        elseif ($url.StartsWith("$project/agents", [StringComparison]::Ordinal)) { $projectToken }
-        else { throw 'Refusing to send credentials outside the selected Azure targets.' }
-    $argsHttp = @{ Uri = $url; Method = $method; Authentication = 'Bearer'; Token = $token; Headers = $headers
-        MaximumRedirection = 0; SkipHttpErrorCheck = $true; TimeoutSec = 60 }
-    if ($null -ne $body) { $argsHttp.Body = ConvertTo-Json -InputObject $body -Depth 50 -Compress; $argsHttp.ContentType = 'application/json' }
-    $r = Invoke-WebRequest @argsHttp
-    if ($AllowMissing -and $method -eq 'GET' -and $r.StatusCode -eq 404) { return }
-    if ($r.StatusCode -notin 200..299) {
-        $err = try { ($r.Content | ConvertFrom-Json).error.code } catch { '' }
-        throw "$method $(([uri]$url).AbsolutePath): HTTP $($r.StatusCode) $err. No alternate identity or blind retry."
-    }
-    if ($r.Content) {
-        $data = $r.Content | ConvertFrom-Json -AsHashtable
-        if ($method -eq 'GET' -and $url.StartsWith("$base/deployments/") -and !$data.etag -and $r.Headers.ETag) {
-            $data.etag = @($r.Headers.ETag)[0]
-        }
-        return $data
-    }
-}
-
-function Get-ArmList([string]$url) {
-    do {
-        $page = Invoke-Api $url
-        if ($null -eq $page.value) { throw 'ARM did not return a collection; refusing incomplete discovery.' }
-        foreach ($row in $page.value) { $row }
-        $url = $page.nextLink
-    } while ($url)
-}
-
-function Get-DeploymentUrl([string]$name) {
-    if ($name -notmatch '^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$') { throw "Invalid deployment name '$name'." }
-    return "$base/deployments/${name}?api-version=$api"
-}
-
-function Test-Model($m, [string]$family, [string]$version) {
-    return ($m.format -ceq 'OpenAI' -and $m.name -ceq $family -and $m.version -ceq $version)
-}
-
-function Test-Deployment($d, [string]$family, [string]$version) {
-    return ($d.properties.provisioningState -eq 'Succeeded' -and $d.properties.deploymentState -ne 'Paused' -and
-        $d.sku.name -ceq 'GlobalStandard' -and $d.sku.capacity -gt 0 -and !$d.properties.spilloverDeploymentName -and
-        (Test-Model $d.properties.model $family $version))
-}
-
 function Test-LunaAlias([string]$name, [string]$family) {
     $label = $name -replace '-\d{4}-\d{2}-\d{2}$', ''
     return ($name -notmatch '^gpt-4\.1(?:$|[-.])' -and ($label -notin $versions.Keys -or $label -ceq $family) -and
         ($label -notin $versions.Keys -or $name -ceq $label -or $name -ceq "$family-$($versions[$family])") -and
         $name -notin @($frontier, $routerName, ($settings.DECISION_DEPLOYMENT ?? 'decision-1.1'), ($settings.EMBEDDING_DEPLOYMENT ?? 'text-embedding-3-small'), 'auto'))
-}
-
-function Wait-Deployment([string]$url) {
-    $deadline = [DateTimeOffset]::UtcNow.AddMinutes(6)
-    do {
-        $d = Invoke-Api $url -AllowMissing
-        if ($d.properties.provisioningState -eq 'Succeeded') { return $d }
-        if ($d.properties.provisioningState -in @('Canceled', 'Failed', 'Deleting', 'Disabled')) {
-            throw "Deployment $url is $($d.properties.provisioningState)."
-        }
-        Start-Sleep 5
-    } while ([DateTimeOffset]::UtcNow -lt $deadline)
-    throw "Deployment $url did not reach Succeeded. Inspect it before retrying."
-}
-
-function Assert-Capacity([string]$family, [string]$version) {
-    $region = $account.location
-    $models = @(Get-ArmList "$base/models?api-version=2024-10-01" | Where-Object { Test-Model $_ $family $version })
-    $sku = @($models.skus | Where-Object name -eq 'GlobalStandard')
-    if ($sku.Count -ne 1 -or $models.lifecycleStatus -contains 'Deprecated') { throw "The account catalog does not offer $family $version on GlobalStandard." }
-    $limits = $sku[0].capacity
-    if (($limits.minimum -and $Capacity -lt $limits.minimum) -or ($limits.maximum -and $Capacity -gt $limits.maximum) -or
-        ($limits.step -and (($Capacity - [int]$limits.minimum) % $limits.step)) -or ($limits.allowedValues -and $Capacity -notin $limits.allowedValues)) {
-        throw "The account catalog does not allow $Capacity capacity units for $family $version."
-    }
-    $quotaName = $sku[0].usageName ?? "OpenAI.GlobalStandard.$family"
-    $caps = @(Get-ArmList "$provider/modelCapacities?api-version=2024-10-01&modelFormat=OpenAI&modelName=$family&modelVersion=$version" |
-        Where-Object { $_.location -eq $region -and $_.properties.skuName -eq 'GlobalStandard' -and (Test-Model $_.properties.model $family $version) })
-    $usage = @(Get-ArmList "$provider/locations/$region/usages?api-version=2024-10-01" |
-        Where-Object { $_.name.value -eq $quotaName })
-    if ($caps.Count -ne 1 -or $usage.Count -ne 1 -or $null -eq $usage[0].currentValue -or $null -eq $usage[0].limit -or
-        $caps[0].properties.availableCapacity -lt $Capacity -or ($usage[0].limit - $usage[0].currentValue) -lt $Capacity) {
-        throw "Cannot confirm $Capacity GlobalStandard capacity units AND free quota for $family $version in $region. Check Foundry quota/capacity or preview the other approved -LunaFamily; nothing will be resized."
-    }
 }
 
 function Get-RouterBody($router) {
@@ -295,10 +209,7 @@ if (!$Stage -and !$Apply) {
 if ($Stage) {
     if (!$existing) {
         if (!$Capacity) { throw 'Creating one missing deployment requires -Stage -Capacity <approved units, 1..30>.' }
-        if (Invoke-Api $smallUrl -AllowMissing) { throw 'The target deployment appeared since discovery; preview again.' }
-        $model = @{format = 'OpenAI'; name = $family; version = $version}
-        $null = Invoke-Api $smallUrl 'PUT' @{sku = @{name = 'GlobalStandard'; capacity = $Capacity}; properties = @{model = $model; versionUpgradeOption = 'NoAutoUpgrade'}} @{'If-None-Match' = '*'}
-        $existing = Wait-Deployment $smallUrl
+        $existing = New-PinnedLunaDeployment $smallUrl $family $version
     }
     if (!(Test-Deployment (Invoke-Api $smallUrl) $family $version)) { throw 'The staged deployment does not match the approved profile.' }
     if ($routerPlan.add.Count) {
@@ -324,7 +235,7 @@ if ($Stage) {
 if (!$existing -or $routerPlan.add.Count -or $agents.missing.Count) { throw 'Foundry is not staged. Review the preview and run -Stage; no app setting was changed.' }
 if (!(Test-Deployment (Invoke-Api $smallUrl) $family $version)) { throw 'The selected deployment changed since discovery.' }
 $revision = git -C $root rev-parse --verify HEAD
-if ($revision -cnotmatch '^[a-f0-9]{40}$' -or (git -C $root status --porcelain -- app scripts\activate-luna.ps1)) { throw 'Apply from a clean checkout of the released code.' }
+if ($revision -cnotmatch '^[a-f0-9]{40}$' -or (git -C $root status --porcelain -- app scripts\activate-luna.ps1 scripts\luna-provisioning.ps1)) { throw 'Apply from a clean checkout of the released code.' }
 $webSession = [Microsoft.PowerShell.Commands.WebRequestSession]::new()
 Assert-Revision   # A legacy configuration may correctly return 503 until the settings change.
 $previousCheck = $null

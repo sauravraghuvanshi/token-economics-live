@@ -146,6 +146,18 @@ def response_input(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
+def deployment_identity(alias: str, data: dict[str, Any]) -> str:
+    """Return the dated model behind a project deployment alias, or refuse unverifiable metadata."""
+    name, version, sku = data.get("modelName"), data.get("modelVersion"), data.get("sku")
+    if (data.get("type") != "ModelDeployment" or data.get("name") != alias
+            or str(data.get("modelPublisher")).casefold() != "openai"
+            or not isinstance(sku, dict) or sku.get("name") != "GlobalStandard"
+            or not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name)
+            or not isinstance(version, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", version)):
+        raise ModelError(f"Foundry did not confirm the alias, publisher, model version and GlobalStandard SKU for '{alias}'.")
+    return f"{name.lower()}-{version}"
+
+
 def agent_reply(data: dict[str, Any], spec: AgentSpec, version: str,
                 request_id: str | None, sent: dict[str, Any]) -> Reply:
     reference = data.get("agent_reference") or {}
@@ -221,14 +233,7 @@ class LiveClient:
             raise ModelError(f"Foundry returned invalid deployment metadata for '{alias}'.")
         if not project_call and data.get("connectionName") and data["connectionName"] != account:
             raise ModelError("Cannot verify a direct account response against a deployment from another connection.")
-        name, version, sku = data.get("modelName"), data.get("modelVersion"), data.get("sku")
-        if (data.get("type") != "ModelDeployment" or data.get("name") != alias
-                or str(data.get("modelPublisher")).casefold() != "openai"
-                or not isinstance(sku, dict) or sku.get("name") != "GlobalStandard"
-                or not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name)
-                or not isinstance(version, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", version)):
-            raise ModelError(f"Foundry did not confirm the alias, publisher, model version and GlobalStandard SKU for '{alias}'.")
-        return f"{name.lower()}-{version}"
+        return deployment_identity(alias, data)
 
     async def agent_version(self, spec: AgentSpec) -> str:
         if spec.name in self.versions:
